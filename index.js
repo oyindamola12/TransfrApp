@@ -10504,56 +10504,61 @@ app.post('/api/notifications/mark-read', async (req, res) => {
 });
 
 // POST /api/beneficiaries/bank
-app.post('/api/beneficiaries/bank', async (req, res) => {
+// ── SAVE BANK BENEFICIARY ──
+app.post('/api/beneficiaries/bank', verifyToken, async (req, res) => {
+  const phoneNumber = req.user.phone_number; // From token
+  
+  if (!phoneNumber) {
+    return res.status(400).json({ error: 'User has no phone number attached.' });
+  }
+
+  // Get data from frontend
+  const { accountNumber, accountName, bankCode, bankName } = req.body;
+
+  // 1. Validation
+  if (!accountNumber || !accountName || !bankCode || !bankName) {
+    return res.status(400).json({ error: 'Missing required beneficiary details.' });
+  }
+
+  if (!/^\d{10}$/.test(accountNumber)) {
+    return res.status(400).json({ error: 'Account number must be 10 digits.' });
+  }
+
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      return res.status(401).json({ success: false, message: 'No token provided' });
-    }
-    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const ownerPhone = decoded.phone_number;
-    if (!ownerPhone) {
-      return res.status(400).json({ success: false, message: 'No phone number in token' });
-    }
+    const beneficiariesRef = admin.firestore()
+      .collection('users')
+      .doc(phoneNumber)
+      .collection('savedBankBeneficiaries');
 
-    const { bankName, accountName, accountNumber, bankCode } = req.body;
+    // 2. Duplicate Check (Prevent saving the same account twice)
+    const existingSnapshot = await beneficiariesRef
+      .where('accountNumber', '==', accountNumber)
+      .get();
 
-    // Validate
-    if (!bankName?.trim() || !accountName?.trim() || !accountNumber || !bankCode) {
-      return res.status(400).json({ success: false, message: 'All fields are required' });
-    }
-    if (!/^\d{10}$/.test(accountNumber)) {
-      return res.status(400).json({ success: false, message: 'Account number must be 10 digits' });
+    if (!existingSnapshot.empty) {
+      return res.status(409).json({ error: 'This beneficiary has already been saved.' });
     }
 
-    // Deterministic ID → atomic uniqueness
-    const id = `${bankCode}_${accountNumber}`;
-    const ref = db
-      .collection('users').doc(ownerPhone)
-      .collection('savedBankBeneficiaries').doc(id);
+    // 3. Save the new beneficiary
+    const newBeneficiary = {
+      accountNumber,
+      accountName,
+      bankCode,
+      bankName,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
 
-    try {
-      await ref.set({
-        bankName: bankName.trim(),
-        accountName: accountName.trim(),
-        accountNumber,
-        bankCode,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    } catch (e) {
-      if (e.code === 6 /* ALREADY_EXISTS */) {
-        return res.status(409).json({ success: false, message: 'Beneficiary already saved' });
-      }
-      throw e;
-    }
+    const docRef = await beneficiariesRef.add(newBeneficiary);
 
-    return res.status(201).json({ success: true, id });
+    res.status(201).json({ 
+      success: true, 
+      message: 'Beneficiary saved successfully',
+      data: { id: docRef.id, ...newBeneficiary }
+    });
+
   } catch (error) {
-    console.error('Save bank beneficiary error:', error);
-    if (error.code?.startsWith('auth/')) {
-      return res.status(401).json({ success: false, message: 'Invalid or expired token' });
-    }
-    return res.status(500).json({ success: false, message: 'Failed to save beneficiary' });
+    console.error('Backend save bank error:', error);
+    res.status(500).json({ error: 'Failed to save bank beneficiary' });
   }
 });
 
