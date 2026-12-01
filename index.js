@@ -11048,162 +11048,162 @@ app.post('/api/signatories', async (req, res) => {
 // });
 
 
-app.post('/xpress-customer-data', async (req, res) => {
-  // ─────────────────────────────────────────────────────
-  // 🔒 AUTH — verify token before anything else
-  // ─────────────────────────────────────────────────────
-  let userId;
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      return res.status(401).json({ success: false, message: 'No token provided' });
-    }
-    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number;
-    if (!userId) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
-  } catch {
-    return res.status(401).json({ success: false, message: 'Invalid or expired token' });
-  }
+// app.post('/xpress-customer-data', async (req, res) => {
+//   // ─────────────────────────────────────────────────────
+//   // 🔒 AUTH — verify token before anything else
+//   // ─────────────────────────────────────────────────────
+//   let userId;
+//   try {
+//     const authHeader = req.headers.authorization;
+//     if (!authHeader?.startsWith('Bearer ')) {
+//       return res.status(401).json({ success: false, message: 'No token provided' });
+//     }
+//     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+//     userId = decoded.phone_number;
+//     if (!userId) {
+//       return res.status(400).json({ success: false, message: 'No phone in token' });
+//     }
+//   } catch {
+//     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+//   }
 
-  try {
-    const { cardId, customerId: bodyCustomerId } = req.body;
+//   try {
+//     const { cardId, customerId: bodyCustomerId } = req.body;
 
-    if (!cardId) {
-      return res.status(400).json({ success: false, message: 'Missing cardId' });
-    }
+//     if (!cardId) {
+//       return res.status(400).json({ success: false, message: 'Missing cardId' });
+//     }
 
-    // 🔒 Look up the user's card to get the REAL customerId — never trust body
-    const cardRef = db.collection('users').doc(userId).collection('Cards').doc(cardId);
-    const cardSnap = await cardRef.get();
-    if (!cardSnap.exists) {
-      return res.status(404).json({ success: false, message: 'Card not found' });
-    }
+//     // 🔒 Look up the user's card to get the REAL customerId — never trust body
+//     const cardRef = db.collection('users').doc(userId).collection('Cards').doc(cardId);
+//     const cardSnap = await cardRef.get();
+//     if (!cardSnap.exists) {
+//       return res.status(404).json({ success: false, message: 'Card not found' });
+//     }
 
-    const customerId = cardSnap.data()?.xpress?.customerId;
-    if (!customerId) {
-      return res.status(400).json({ success: false, message: 'Card has no Xpress wallet' });
-    }
+//     const customerId = cardSnap.data()?.xpress?.customerId;
+//     if (!customerId) {
+//       return res.status(400).json({ success: false, message: 'Card has no Xpress wallet' });
+//     }
 
-    // If client sent a customerId, it must match the stored one
-    if (bodyCustomerId && bodyCustomerId !== customerId) {
-      return res.status(403).json({ success: false, message: 'customerId mismatch' });
-    }
+//     // If client sent a customerId, it must match the stored one
+//     if (bodyCustomerId && bodyCustomerId !== customerId) {
+//       return res.status(403).json({ success: false, message: 'customerId mismatch' });
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 1. CALL XPRESS
-    // ─────────────────────────────────────────────────────
-    const response = await axios.get(
-      `${process.env.XPRESS_BASE_URL}/wallet/customer`,
-      {
-        params: { customerId },
-        headers: {
-          Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        timeout: 15000,
-      },
-    );
+//     // ─────────────────────────────────────────────────────
+//     // 1. CALL XPRESS
+//     // ─────────────────────────────────────────────────────
+//     const response = await axios.get(
+//       `${process.env.XPRESS_BASE_URL}/wallet/customer`,
+//       {
+//         params: { customerId },
+//         headers: {
+//           Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+//           'Content-Type': 'application/json',
+//         },
+//         timeout: 15000,
+//       },
+//     );
 
-    const wallet = response.data?.wallet;
-    // 👈 null check BEFORE accessing fields
-    if (!wallet) {
-      return res.status(404).json({ success: false, message: 'Wallet not found on Xpress' });
-    }
+//     const wallet = response.data?.wallet;
+//     // 👈 null check BEFORE accessing fields
+//     if (!wallet) {
+//       return res.status(404).json({ success: false, message: 'Wallet not found on Xpress' });
+//     }
 
-    const newBalance = Number(wallet.availableBalance || 0);
+//     const newBalance = Number(wallet.availableBalance || 0);
 
-    // ─────────────────────────────────────────────────────
-    // 2. MAP THE DATA
-    // ─────────────────────────────────────────────────────
-    const walletData = {
-      walletId: wallet.id,
-      accountNumber: wallet.accountNumber,
-      accountName: wallet.accountName,
-      bankName: wallet.bankName,
-      bankCode: wallet.bankCode,
-      accountReference: wallet.accountReference,
-      availableBalance: newBalance,
-      bookedBalance: Number(wallet.bookedBalance || 0),
-      currency: wallet.currency || 'NGN',
-      status: wallet.status,
-      customerId: wallet.customerId,
-      firstName: wallet.firstName,
-      lastName: wallet.lastName,
-      email: wallet.email,
-      createdAt: wallet.createdAt,
-      updatedAt: wallet.updatedAt,
-    };
+//     // ─────────────────────────────────────────────────────
+//     // 2. MAP THE DATA
+//     // ─────────────────────────────────────────────────────
+//     const walletData = {
+//       walletId: wallet.id,
+//       accountNumber: wallet.accountNumber,
+//       accountName: wallet.accountName,
+//       bankName: wallet.bankName,
+//       bankCode: wallet.bankCode,
+//       accountReference: wallet.accountReference,
+//       availableBalance: newBalance,
+//       bookedBalance: Number(wallet.bookedBalance || 0),
+//       currency: wallet.currency || 'NGN',
+//       status: wallet.status,
+//       customerId: wallet.customerId,
+//       firstName: wallet.firstName,
+//       lastName: wallet.lastName,
+//       email: wallet.email,
+//       createdAt: wallet.createdAt,
+//       updatedAt: wallet.updatedAt,
+//     };
 
-    // ─────────────────────────────────────────────────────
-    // 3. RESPOND IMMEDIATELY
-    // ─────────────────────────────────────────────────────
-    res.status(200).json({
-      success: true,
-      data: { wallet: walletData },
-    });
+//     // ─────────────────────────────────────────────────────
+//     // 3. RESPOND IMMEDIATELY
+//     // ─────────────────────────────────────────────────────
+//     res.status(200).json({
+//       success: true,
+//       data: { wallet: walletData },
+//     });
 
-    // ─────────────────────────────────────────────────────
-    // 4. BACKGROUND SYNC — 2 writes only (was 3)
-    // ─────────────────────────────────────────────────────
-    const syncData = {
-      balance: newBalance,
-      xpress: {
-        ...walletData,
-        lastSyncedAt: admin.firestore.FieldValue.serverTimestamp(),
-      },
-    };
+//     // ─────────────────────────────────────────────────────
+//     // 4. BACKGROUND SYNC — 2 writes only (was 3)
+//     // ─────────────────────────────────────────────────────
+//     const syncData = {
+//       balance: newBalance,
+//       xpress: {
+//         ...walletData,
+//         lastSyncedAt: admin.firestore.FieldValue.serverTimestamp(),
+//       },
+//     };
 
-    Promise.allSettled([
-      cardRef.update(syncData),
-      db.collection('Cards').doc(cardId).update(syncData),
-    ]).then(results => {
-      results.forEach((r, i) => {
-        if (r.status === 'rejected') {
-          console.error(`Sync write ${i === 0 ? 'user-scoped' : 'global'} failed:`, r.reason);
-        }
-      });
-    });
+//     Promise.allSettled([
+//       cardRef.update(syncData),
+//       db.collection('Cards').doc(cardId).update(syncData),
+//     ]).then(results => {
+//       results.forEach((r, i) => {
+//         if (r.status === 'rejected') {
+//           console.error(`Sync write ${i === 0 ? 'user-scoped' : 'global'} failed:`, r.reason);
+//         }
+//       });
+//     });
 
-  } catch (error) {
-    console.error('Xpress wallet data error:', error.response?.data || error.message);
+//   } catch (error) {
+//     console.error('Xpress wallet data error:', error.response?.data || error.message);
 
-    // ─────────────────────────────────────────────────────
-    // FALLBACK: read from Firestore using verified userId
-    // ─────────────────────────────────────────────────────
-    const { cardId } = req.body;
+//     // ─────────────────────────────────────────────────────
+//     // FALLBACK: read from Firestore using verified userId
+//     // ─────────────────────────────────────────────────────
+//     const { cardId } = req.body;
 
-    if (cardId) {
-      try {
-        const cardDoc = await db
-          .collection('users').doc(userId)
-          .collection('Cards').doc(cardId)
-          .get();
+//     if (cardId) {
+//       try {
+//         const cardDoc = await db
+//           .collection('users').doc(userId)
+//           .collection('Cards').doc(cardId)
+//           .get();
 
-        const cachedData = cardDoc.data()?.xpress;
+//         const cachedData = cardDoc.data()?.xpress;
 
-        if (cachedData) {
-          return res.status(200).json({
-            success: true,
-            isCached: true,
-            data: { wallet: cachedData },
-          });
-        }
-      } catch (fallbackErr) {
-        console.error('Fallback DB read failed:', fallbackErr);
-      }
-    }
+//         if (cachedData) {
+//           return res.status(200).json({
+//             success: true,
+//             isCached: true,
+//             data: { wallet: cachedData },
+//           });
+//         }
+//       } catch (fallbackErr) {
+//         console.error('Fallback DB read failed:', fallbackErr);
+//       }
+//     }
 
-    return res.status(error.response?.status || 500).json({
-      success: false,
-      message:
-        error.response?.data?.message ||
-        error.message ||
-        'Failed to fetch wallet data',
-    });
-  }
-});
+//     return res.status(error.response?.status || 500).json({
+//       success: false,
+//       message:
+//         error.response?.data?.message ||
+//         error.message ||
+//         'Failed to fetch wallet data',
+//     });
+//   }
+// });
 
 // app.post('/xpress-customer-data2', async (req, res) => {
 //   try {
@@ -15835,7 +15835,369 @@ app.post('/xpress-customer-data', async (req, res) => {
 
 // Make sure this is at the top of your file
 
+app.post('/create-xpress-wallet', async (req, res) => {
+  // ─────────────────────────────────────────────────────
+  // 🔒 AUTH: derive userId from verified token
+  // ─────────────────────────────────────────────────────
+  let userId;
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ')) {
+      return res.status(401).json({ success: false, message: 'No token provided' });
+    }
+    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+    userId = decoded.phone_number;
+    if (!userId) {
+      return res.status(400).json({ success: false, message: 'No phone in token' });
+    }
+  } catch {
+    return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+  }
 
+  try {
+    const {
+      bvn,
+      firstName,
+      lastName,
+      dateOfBirth,
+      email,
+      address,
+      transactionNo,
+      fcmToken 
+    } = req.body;
+
+    // ─────────────────────────────────────────────────────
+    // 1. VALIDATE
+    // ─────────────────────────────────────────────────────
+    if (!bvn || !firstName || !lastName || !dateOfBirth || !email || !address || !transactionNo) {
+      return res.status(400).json({ success: false, message: 'Missing required fields' });
+    }
+
+    if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
+      return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
+    }
+
+    const cleanBvn = String(bvn).replace(/\D/g, '');
+    if (cleanBvn.length !== 11) {
+      return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
+    }
+
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      return res.status(400).json({ success: false, message: 'Invalid email' });
+    }
+
+    const dob = new Date(dateOfBirth);
+    if (isNaN(dob.getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid date of birth' });
+    }
+    const ageYears = (Date.now() - dob.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+    if (ageYears < 18) {
+      return res.status(400).json({ success: false, message: 'Must be 18 or older' });
+    }
+    const formattedDob = dob.toISOString().split('T')[0];
+
+    const cleanPhone = userId.replace(/\D/g, '');
+    if (cleanPhone.length < 10) {
+      return res.status(400).json({ success: false, message: 'Invalid phone number in token' });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 2. FIRESTORE REFERENCES
+    // ─────────────────────────────────────────────────────
+    const userRef = db.collection('users').doc(userId);
+    const createLogRef = userRef.collection('Transactions').doc(transactionNo);
+
+    const [userDoc, existingLog] = await Promise.all([
+      userRef.get(),
+      createLogRef.get(),
+    ]);
+
+    // Idempotency — if this exact transaction already succeeded, return success
+    if (existingLog.exists && existingLog.data().status === 'success') {
+      const d = existingLog.data();
+      return res.status(200).json({
+        success: true,
+        message: 'Wallet already created',
+        data: {
+          customerId: d.customerId,
+          walletId: d.walletId,
+          accountNumber: d.accountNumber,
+          accountName: d.accountName,
+          bankName: d.bankName,
+          bankCode: d.bankCode,
+          tier: d.tier,
+        },
+      });
+    }
+
+    if (!userDoc.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const userData = userDoc.data();
+
+    // ─────────────────────────────────────────────────────
+    // 3. MIGRATION CHECK FOR EXISTING NUBAN USERS
+    // ─────────────────────────────────────────────────────
+    const existingXpress = userData?.xpress || userData?.xpressWallet;
+    
+    if (existingXpress?.customerId && existingXpress?.accountNumber) {
+      const xpressAccountNumber = existingXpress.accountNumber;
+
+      // Check their current Cards
+      const cardsSnapshot = await userRef.collection('Cards').get();
+      let needsMigration = false;
+      let oldCardId = null;
+      let cardDataToMigrate = null;
+
+      cardsSnapshot.forEach(cardDoc => {
+        if (cardDoc.id !== xpressAccountNumber) {
+          needsMigration = true;
+          oldCardId = cardDoc.id;
+          cardDataToMigrate = cardDoc.data();
+        }
+      });
+
+      // If they already have the correct card ID, do nothing
+      if (!needsMigration) {
+        return res.status(200).json({
+          success: true,
+          message: 'Wallet already up to date',
+          data: existingXpress
+        });
+      }
+
+      // Perform Migration
+      console.log(`🔄 Migrating user ${userId} card from ${oldCardId} to ${xpressAccountNumber}`);
+      const migrationBatch = db.batch();
+      const timestamp = admin.firestore.FieldValue.serverTimestamp();
+
+      // A. Create NEW User Card with Xpress Account Number as ID
+      const newUserCardRef = userRef.collection('Cards').doc(xpressAccountNumber);
+      migrationBatch.set(newUserCardRef, {
+        ...(cardDataToMigrate || {}),
+        cardNumber: xpressAccountNumber,
+        accountNumber: xpressAccountNumber,
+        migratedAt: timestamp,
+      }, { merge: true });
+
+      // B. Create NEW Global Card with Xpress Account Number as ID
+      const newGlobalCardRef = db.collection('Cards').doc(xpressAccountNumber);
+      migrationBatch.set(newGlobalCardRef, {
+        ...(cardDataToMigrate || {}),
+        cardNumber: xpressAccountNumber,
+        accountNumber: xpressAccountNumber,
+        migratedAt: timestamp,
+      }, { merge: true });
+
+      // C. Delete OLD Cards
+      if (oldCardId) {
+        migrationBatch.delete(userRef.collection('Cards').doc(oldCardId));
+        migrationBatch.delete(db.collection('Cards').doc(oldCardId));
+
+        // D. Update saved beneficiaries that reference the old card ID
+        const beneficiariesSnapshot = await userRef.collection('savedTransfrBeneficiaries')
+          .where('transfrCardNumber', '==', oldCardId).get();
+        
+        beneficiariesSnapshot.forEach(benDoc => {
+          migrationBatch.update(benDoc.ref, { transfrCardNumber: xpressAccountNumber });
+        });
+      }
+
+      await migrationBatch.commit();
+
+      return res.status(200).json({
+        success: true,
+        message: 'Wallet upgraded and migrated successfully',
+        data: existingXpress
+      });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 4. CREATE WALLET ON XPRESS (For New Users)
+    // ─────────────────────────────────────────────────────
+    let xpressResponse;
+    try {
+      xpressResponse = await axios.post(
+        `${process.env.XPRESS_BASE_URL}/wallet`,
+        {
+          tier: 'TIER_1',
+          bvn: cleanBvn,
+          firstName,
+          lastName,
+          dateOfBirth: formattedDob,
+          phoneNumber: cleanPhone,
+          email,
+          address,
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          timeout: 30000,
+        },
+      );
+    } catch (xpressError) {
+      console.error('XPRESS CREATE WALLET ERROR:', {
+        status: xpressError.response?.status,
+        message: xpressError.response?.data?.message,
+      });
+      return res.status(xpressError.response?.status || 400).json({
+        success: false,
+        message: xpressError.response?.data?.message || 'Failed to create Xpress wallet',
+      });
+    }
+
+    const customer = xpressResponse.data?.customer;
+    const wallet = xpressResponse.data?.wallet;
+
+    if (!customer?.id || !wallet?.id || !wallet?.accountNumber) {
+      console.error('XPRESS create returned without customer/wallet/accountNumber');
+      return res.status(500).json({
+        success: false,
+        message: 'Xpress wallet created but account info missing',
+      });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 5. PREPARE NEW WALLET/CARD DATA
+    // ─────────────────────────────────────────────────────
+    const newCardId = wallet.accountNumber; 
+
+    const newCardRef = userRef.collection('Cards').doc(newCardId);
+    const newGlobalCardRef = db.collection('Cards').doc(newCardId);
+
+    const timeStampDate = admin.firestore.FieldValue.serverTimestamp();
+
+    const xpressReference = {
+      accountName: wallet.accountName || `${firstName} ${lastName}`,
+      accountNumber: wallet.accountNumber || '',
+      accountReference: wallet.accountReference || '',
+      availableBalance: wallet.availableBalance || 0,
+      bankCode: wallet.bankCode || '',
+      bankName: wallet.bankName || 'Xpresswallet',
+      bookedBalance: wallet.bookedBalance || 0,
+      createdAt: new Date().toISOString(),
+      currency: wallet.currency || 'NGN',
+      customerId: customer.id,
+      email: email,
+      firstName: firstName,
+      lastName: lastName,
+      lastSyncedAt: timeStampDate,
+      status: wallet.status || 'ACTIVE',
+      updatedAt: new Date().toISOString(),
+      walletId: wallet.id
+    };
+
+    // ─────────────────────────────────────────────────────
+    // 6. ATOMIC WRITES
+    // ─────────────────────────────────────────────────────
+    const batch = db.batch();
+
+    const cardData = {
+      balance: wallet.availableBalance || 0,
+      businessType: "ticket",
+      cardName: {
+        firstname: firstName,
+        lastname: lastName
+      },
+      cardNumber: newCardId,
+      cardType: "wallet",
+      createdAt: timeStampDate,
+      fcm: fcmToken || userData.fcm || '',
+      firstname: firstName,
+      lastname: lastName,
+      num: 1,
+      phonenumber: userId,
+      updatedAt: timeStampDate,
+      xpress: xpressReference,
+      accountNumber: newCardId,
+      nubanEnabled: true,
+    };
+
+    batch.set(newCardRef, cardData);
+    batch.set(newGlobalCardRef, cardData);
+
+    batch.set(
+      userRef,
+      {
+        xpress: xpressReference,
+        nubanEnabled: true,
+        tier: 'TIER_1',
+        updatedAt: timeStampDate,
+      },
+      { merge: true },
+    );
+
+    batch.set(createLogRef, {
+      type: 'WalletCreated',
+      provider: 'xpress',
+      status: 'success',
+      userId,
+      newCardId,
+      customerId: customer.id,
+      walletId: wallet.id,
+      accountNumber: wallet.accountNumber,
+      accountName: wallet.accountName,
+      bankName: wallet.bankName,
+      tier: 'TIER_1',
+      paymentMethod: 'xpress',
+      transactionNo,
+      date: timeStampDate,
+    });
+
+    batch.set(db.collection('AllTransaction').doc(transactionNo), {
+      type: 'WalletCreated',
+      provider: 'xpress',
+      userId,
+      newCardId,
+      customerId: customer.id,
+      walletId: wallet.id,
+      accountNumber: wallet.accountNumber,
+      tier: 'TIER_1',
+      status: 'success',
+      paymentMethod: 'xpress',
+      reference: transactionNo,
+      date: timeStampDate,
+    });
+
+    await batch.commit();
+
+    // ─────────────────────────────────────────────────────
+    // 7. RESPONSE
+    // ─────────────────────────────────────────────────────
+    return res.status(201).json({
+      success: true,
+      message: 'Wallet created successfully',
+      data: {
+        customerId: customer.id,
+        walletId: wallet.id,
+        accountNumber: wallet.accountNumber,
+        accountName: wallet.accountName,
+        bankName: wallet.bankName,
+        bankCode: wallet.bankCode,
+        accountReference: wallet.accountReference,
+        availableBalance: wallet.availableBalance || 0,
+        bookedBalance: wallet.bookedBalance || 0,
+        currency: wallet.currency || 'NGN',
+        status: wallet.status || 'ACTIVE',
+        tier: 'TIER_1',
+      },
+    });
+
+  } catch (error) {
+    console.error('CREATE WALLET ERROR:', {
+      message: error.message,
+      status: error.response?.status,
+      apiMessage: error.response?.data?.message,
+    });
+    return res.status(error.response?.status || 500).json({
+      success: false,
+      message: error.response?.data?.message || error.message || 'Unable to create wallet',
+    });
+  }
+});
 app.post('/wallet-to-wallet', async (req, res) => {
   // =====================================================
   // 🔒 0. AUTHENTICATION (Derive Sender ID from Token)
