@@ -8115,6 +8115,96 @@ app.post('/create-xpress-wallet', async (req, res) => {
   }
 });
 
+
+// ── SILENT MIGRATION ENDPOINT ──
+app.post('/api/migrate-wallet-card', async (req, res) => {
+  try {
+    // 1. Verify User
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ')) {
+      return res.status(401).json({ success: false, message: 'No token' });
+    }
+    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+    const userId = decoded.phone_number;
+    if (!userId) return res.status(400).json({ success: false, message: 'No phone in token' });
+
+    // 2. Get User Document
+    const userRef = db.collection('users').doc(userId);
+    const userDoc = await userRef.get();
+    if (!userDoc.exists) return res.status(404).json({ success: false, message: 'User not found' });
+
+    const userData = userDoc.data();
+    const xpressAccountNumber = userData.xpress?.accountNumber || userData.xpressWallet?.accountNumber;
+
+    // 3. If user doesn't have a Nuban account yet, no migration needed
+    if (!xpressAccountNumber) {
+      return res.json({ success: true, migrated: false, reason: 'No xpress account' });
+    }
+
+    // 4. Check their current cards
+    const cardsSnapshot = await userRef.collection('Cards').get();
+    let needsMigration = false;
+    let oldCardId = null;
+    let cardDataToMigrate = null;
+
+    cardsSnapshot.forEach(cardDoc => {
+      if (cardDoc.id !== xpressAccountNumber && cardDoc.data().cardType === 'wallet') {
+        needsMigration = true;
+        oldCardId = cardDoc.id;
+        cardDataToMigrate = cardDoc.data();
+      }
+    });
+
+    // 5. If they don't need migration (already done), stop here
+    if (!needsMigration || !oldCardId) {
+      return res.json({ success: true, migrated: false, reason: 'Already migrated' });
+    }
+
+    // 6. Perform the Migration
+    console.log(`Migrating user ${userId} from ${oldCardId} to ${xpressAccountNumber}`);
+    const batch = db.batch();
+    const timestamp = admin.firestore.FieldValue.serverTimestamp();
+
+    // A. Create NEW User Card
+    const newUserCardRef = userRef.collection('Cards').doc(xpressAccountNumber);
+    batch.set(newUserCardRef, {
+      ...cardDataToMigrate,
+      cardNumber: xpressAccountNumber,
+      accountNumber: xpressAccountNumber,
+      migratedAt: timestamp,
+    }, { merge: true });
+
+    // B. Create NEW Global Card
+    const newGlobalCardRef = db.collection('Cards').doc(xpressAccountNumber);
+    batch.set(newGlobalCardRef, {
+      ...cardDataToMigrate,
+      cardNumber: xpressAccountNumber,
+      accountNumber: xpressAccountNumber,
+      migratedAt: timestamp,
+    }, { merge: true });
+
+    // C. Delete OLD Cards
+    batch.delete(userRef.collection('Cards').doc(oldCardId));
+    batch.delete(db.collection('Cards').doc(oldCardId));
+
+    // D. Update saved beneficiaries to point to the new card
+    const beneficiariesSnapshot = await userRef.collection('savedTransfrBeneficiaries')
+      .where('transfrCardNumber', '==', oldCardId).get();
+    
+    beneficiariesSnapshot.forEach(benDoc => {
+      batch.update(benDoc.ref, { transfrCardNumber: xpressAccountNumber });
+    });
+
+    await batch.commit();
+
+    return res.json({ success: true, migrated: true, newCardNumber: xpressAccountNumber });
+
+  } catch (error) {
+    console.error('Migration error:', error);
+    return res.status(500).json({ success: false, message: 'Migration failed' });
+  }
+});
+
 // app.post('/create-xpress-tier2-wallet', async (req, res) => {
 //   try {
 //     const {
