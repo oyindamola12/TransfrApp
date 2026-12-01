@@ -1981,35 +1981,9 @@ const verifyToken = async (req, res, next) => {
 
 
 
-
-
-// ── DELETE BANK BENEFICIARY ──
-app.delete('/api/beneficiaries/bank/:id', verifyToken, async (req, res) => {
-  const { id } = req.params;
-  const phoneNumber = req.user.phone_number; // Safely derived from the token
-
-  if (!phoneNumber) {
-    return res.status(400).json({ error: 'User has no phone number attached.' });
-  }
-
-  try {
-    await admin.firestore()
-      .collection('users')
-      .doc(phoneNumber)
-      .collection('savedBankBeneficiaries')
-      .doc(id)
-      .delete();
-
-    res.status(200).json({ success: true, message: 'Bank beneficiary deleted' });
-  } catch (error) {
-    console.error('Backend delete bank error:', error);
-    res.status(500).json({ error: 'Failed to delete bank beneficiary' });
-  }
-});
-
-// ── DELETE TRANSFR BENEFICIARY ──
-app.delete('/api/beneficiaries/transfr/:id', verifyToken, async (req, res) => {
-  const { id } = req.params;
+// ── DELETE TRANSFR BENEFICIARY BY CARD NUMBER ──
+app.delete('/api/beneficiaries/transfr/card/:cardNumber', verifyToken, async (req, res) => {
+  const { cardNumber } = req.params;
   const phoneNumber = req.user.phone_number;
 
   if (!phoneNumber) {
@@ -2017,19 +1991,36 @@ app.delete('/api/beneficiaries/transfr/:id', verifyToken, async (req, res) => {
   }
 
   try {
-    await admin.firestore()
+    // 1. Query the subcollection to find the document(s) with this card number
+    const snapshot = await admin.firestore()
       .collection('users')
       .doc(phoneNumber)
       .collection('savedTransfrBeneficiaries')
-      .doc(id)
-      .delete();
+      .where('transfrCardNumber', '==', cardNumber)
+      .get();
+
+    // 2. Check if we found it
+    if (snapshot.empty) {
+      return res.status(404).json({ error: 'Beneficiary not found' });
+    }
+
+    // 3. Delete the matching document(s) using a batch
+    const batch = admin.firestore().batch();
+    snapshot.docs.forEach((doc) => {
+      batch.delete(doc.ref);
+    });
+    
+    await batch.commit();
 
     res.status(200).json({ success: true, message: 'Transfr beneficiary deleted' });
+
   } catch (error) {
     console.error('Backend delete transfr error:', error);
     res.status(500).json({ error: 'Failed to delete transfr beneficiary' });
   }
 });
+
+
 
 
 
