@@ -15900,6 +15900,95 @@ app.post('/xpress-customer-data', async (req, res) => {
       });
     }
 
+        // ─────────────────────────────────────────────────────
+    // 4. ENSURE USER HAS A HEALTH VOUCHER
+    // ─────────────────────────────────────────────────────
+    try {
+      // Check if user already has a health voucher
+      const healthSnap = await db.collection('users').doc(userId).collection('health').limit(1).get();
+      
+      if (healthSnap.empty) {
+        // Find their existing food or store voucher to copy the health information (age, gender, etc.)
+        const existingVoucherSnap = await db.collection('users').doc(userId).collection('voucher').limit(1).get();
+
+        if (!existingVoucherSnap.empty) {
+          const sourceVoucher = existingVoucherSnap.docs[0].data();
+          
+          // Generate a new 10-digit card number
+          const newHealthCardNumber = Math.floor(1000000000 + Math.random() * 9000000000).toString();
+          const newHealthDocId = db.collection('health').doc().id;
+
+          // Create the new health voucher by copying the source and overriding specific fields
+          const newHealthData = {
+            ...sourceVoucher, // 👈 Copies age, gender, religion, faculty, university, firstname, lastname, fcm, etc.
+            
+            // 🚨 OVERRIDES AS REQUESTED 🚨
+            businessType: 'health',
+            num: 'health',
+            cardName: 'health',
+            cardType: 'voucher', 
+            typesOfgiveaway: 'health voucher',
+            
+            // System updates
+            cardNumber: newHealthCardNumber,
+            phonenumber: userId,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            
+            // NOTE: I set balance to 0 for the new health voucher to prevent duplicating money.
+            // If you want to copy the exact balance from the food/store voucher, remove the line below.
+            balance: 0, 
+          };
+
+          // Save to both user subcollection and global collection
+          const batch = db.batch();
+          const userHealthRef = db.collection('users').doc(userId).collection('health').doc(newHealthDocId);
+          const globalHealthRef = db.collection('health').doc(newHealthDocId);
+          
+          batch.set(userHealthRef, newHealthData);
+          batch.set(globalHealthRef, newHealthData);
+          
+          await batch.commit();
+          console.log(`✅ Automatically created health voucher for user ${userId} based on their existing voucher.`);
+
+        } 
+        // else {
+        //   // Fallback: If they have no food/store voucher at all, create a blank one
+        //   console.warn(`User ${userId} has no existing voucher to copy health info from. Creating blank.`);
+          
+        //   const newHealthCardNumber = Math.floor(1000000000 + Math.random() * 9000000000).toString();
+        //   const newHealthDocId = db.collection('health').doc().id;
+          
+        //   const blankHealthData = {
+        //     age: '',
+        //     balance: 0,
+        //     businessType: 'health',
+        //     cardName: 'health',
+        //     cardNumber: newHealthCardNumber,
+        //     cardType: 'voucher',
+        //     createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        //     faculty: '',
+        //     fcm: currentCardData.fcm || '',
+        //     firstname: currentCardData.firstname || walletData.firstName || '',
+        //     gender: '',
+        //     lastname: currentCardData.lastname || walletData.lastName || '',
+        //     notification: false,
+        //     num: 'health',
+        //     phonenumber: userId,
+        //     religion: '',
+        //     typesOfgiveaway: 'health voucher',
+        //     university: '',
+        //   };
+
+        //   const batch = db.batch();
+        //   batch.set(db.collection('users').doc(userId).collection('health').doc(newHealthDocId), blankHealthData);
+        //   batch.set(db.collection('health').doc(newHealthDocId), blankHealthData);
+        //   await batch.commit();
+        // }
+      }
+    } catch (healthErr) {
+      // We catch this separately so a voucher error doesn't break the wallet sync
+      console.error('Error checking/creating health voucher:', healthErr);
+    }
     // ─────────────────────────────────────────────────────
     // 4. RESPOND IMMEDIATELY (WITH NEW CARD ID)
     // ─────────────────────────────────────────────────────
@@ -15949,6 +16038,7 @@ app.post('/xpress-customer-data', async (req, res) => {
     });
   }
 });
+
 app.post('/wallet-to-wallet', async (req, res) => {
   // =====================================================
   // 🔒 0. AUTHENTICATION (Derive Sender ID from Token)
