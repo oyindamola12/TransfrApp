@@ -8,7 +8,7 @@ const cors = require('cors');
 const crypto = require('crypto');
 const CryptoJS = require('crypto-js');
 const bcrypt = require('bcrypt');
-
+const router = express.Router();
 require('dotenv').config();
 const app = express();
 const TRANSFER_SECRET = process.env.TRANSFER_JWT_SECRET;
@@ -28,7 +28,7 @@ const flw = new Flutterwave(
 );
 // CORS
 const ALLOWED_CARDTYPES = new Set(['voucher', 'health', 'ticket']);
-const router = express.Router();
+
 
 // Helper: upload base64 image to Firebase Storage
 const uploadImage = async (base64String, filename) => {
@@ -1962,6 +1962,75 @@ function clearAttempts(phone) {
 // - checkRateLimit / recordFailure / clearAttempts
 // - bcrypt, admin, db
 // ─────────────────────────────────────────────────────
+const verifyToken = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Unauthorized: No token provided' });
+  }
+
+  const idToken = authHeader.split('Bearer ')[1];
+  try {
+    const decodedToken = await admin.auth().verifyIdToken(idToken);
+    req.user = decodedToken; // Contains uid, phone_number, etc.
+    next();
+  } catch (error) {
+    return res.status(401).json({ error: 'Unauthorized: Invalid token' });
+  }
+};
+
+
+
+
+
+
+// ── DELETE BANK BENEFICIARY ──
+app.delete('/api/beneficiaries/bank/:id', verifyToken, async (req, res) => {
+  const { id } = req.params;
+  const phoneNumber = req.user.phone_number; // Safely derived from the token
+
+  if (!phoneNumber) {
+    return res.status(400).json({ error: 'User has no phone number attached.' });
+  }
+
+  try {
+    await admin.firestore()
+      .collection('users')
+      .doc(phoneNumber)
+      .collection('savedBankBeneficiaries')
+      .doc(id)
+      .delete();
+
+    res.status(200).json({ success: true, message: 'Bank beneficiary deleted' });
+  } catch (error) {
+    console.error('Backend delete bank error:', error);
+    res.status(500).json({ error: 'Failed to delete bank beneficiary' });
+  }
+});
+
+// ── DELETE TRANSFR BENEFICIARY ──
+app.delete('/api/beneficiaries/transfr/:id', verifyToken, async (req, res) => {
+  const { id } = req.params;
+  const phoneNumber = req.user.phone_number;
+
+  if (!phoneNumber) {
+    return res.status(400).json({ error: 'User has no phone number attached.' });
+  }
+
+  try {
+    await admin.firestore()
+      .collection('users')
+      .doc(phoneNumber)
+      .collection('savedTransfrBeneficiaries')
+      .doc(id)
+      .delete();
+
+    res.status(200).json({ success: true, message: 'Transfr beneficiary deleted' });
+  } catch (error) {
+    console.error('Backend delete transfr error:', error);
+    res.status(500).json({ error: 'Failed to delete transfr beneficiary' });
+  }
+});
+
 
 
 app.post('/api/auth/verify-login-passcode', async (req, res) => {
