@@ -2234,10 +2234,11 @@ app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
     console.error('Verify OTP Error:', error.response?.data || error.message);
     return res.status(401).json({ 
       success: false, 
-      message: error.response?.data?.message || 'Invalid or expired OTP' 
+      message: error.response?.data?.message 
     });
   }
 });
+
 app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   try {
     const { phone } = req.body;
