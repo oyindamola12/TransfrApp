@@ -2223,8 +2223,10 @@ app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
 
     // 🚨 OTP IS VALID! 🚨
     // Now, create a Firebase Custom Token using the phone number as the UID
-    const customToken = await admin.auth().createCustomToken(formattedPhone);
 
+const customToken = await admin.auth().createCustomToken(formattedPhone, {
+  phonenumber: formattedPhone, // 👈 This adds the phone number to the token
+});
     return res.status(200).json({ 
       success: true, 
       customToken: customToken,
