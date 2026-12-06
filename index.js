@@ -2210,7 +2210,7 @@ app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
       },
       {
         headers: {
-          Authorization: `Bearer ${FLW_SECRET_KEY}`,
+          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
           'Content-Type': 'application/json',
         },
       }
@@ -2262,18 +2262,18 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
     const customerEmail = userData.email || `${formattedPhone.replace('+', '')}@transfr.com`;
 
     // 2. Build the correct payload
-    const flwPayload = {
-      length: 6,
-      customer: {
-        name: shortName,
-        email: customerEmail,
-        phone: formattedPhone,
-      },
-      sender: 'Transfr',
-      send: true,
-      medium: 'sms',
-      expiry: 5, // 5 minutes
-    };
+   const flwPayload = {
+  length: 6,
+  customer: {
+    name: shortName, // Max 10 characters
+    email: customerEmail,
+    phone: formattedPhone,
+  },
+  sender: 'Transfr',
+  send: true,        // Use boolean
+  medium: ['sms'],   // Use array
+  expiry: 5,
+};
 
     // 3. Send the request to Flutterwave
     const flwResponse = await axios.post(
@@ -2281,7 +2281,7 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
       flwPayload,
       {
         headers: {
-          Authorization: `Bearer ${FLW_SECRET_KEY}`,
+          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
           'Content-Type': 'application/json',
         },
       }
@@ -2309,8 +2309,7 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
     console.error('Send OTP Error:', error.response?.data || error.message);
     return res.status(500).json({ 
       success: false, 
-      message: error.response?.data?.message 
-      // || 'Failed to send OTP via Flutterwave' 
+      message: error.response?.data?.message || 'Failed to send OTP via Flutterwave' 
     });
   }
 });
