@@ -2570,7 +2570,7 @@ app.post('/api/auth/reset-passcode/complete', async (req, res) => {
     } catch {
       return res.status(401).json({ success: false, message: 'Invalid or expired token' });
     }
-    const phone = decoded.phone_number;
+    const phone =  decoded.phone_number || decoded.uid;;
     if (!phone) return res.status(400).json({ success: false, message: 'No phone in token' });
     
     // Validate new passcode
@@ -2625,7 +2625,7 @@ app.post('/bank-withdrawal', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number;
+    userId =  decoded.phone_number || decoded.uid;
     if (!userId) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -3223,71 +3223,71 @@ app.post('/api/register', async (req, res) => {
   }
 });
 
-app.post('/api/giveaway/claim', async (req, res) => {
-  try {
-    // 1. Verify identity
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      return res.status(401).json({ success: false, message: 'No token provided' });
-    }
-    let decoded;
-    try {
-      decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    } catch {
-      return res.status(401).json({ success: false, message: 'Invalid or expired token' });
-    }
-    const userPhone = decoded.phone_number;
-    if (!userPhone) {
-      return res.status(400).json({ success: false, message: 'No phone number in token' });
-    }
+// app.post('/api/giveaway/claim', async (req, res) => {
+//   try {
+//     // 1. Verify identity
+//     const authHeader = req.headers.authorization;
+//     if (!authHeader?.startsWith('Bearer ')) {
+//       return res.status(401).json({ success: false, message: 'No token provided' });
+//     }
+//     let decoded;
+//     try {
+//       decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+//     } catch {
+//       return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+//     }
+//     const userPhone = decoded.phone_number;
+//     if (!userPhone) {
+//       return res.status(400).json({ success: false, message: 'No phone number in token' });
+//     }
 
-    // 2. Verify user exists
-    const userRef = db.collection('users').doc(userPhone);
-    const userSnap = await userRef.get();
-    if (!userSnap.exists) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
+//     // 2. Verify user exists
+//     const userRef = db.collection('users').doc(userPhone);
+//     const userSnap = await userRef.get();
+//     if (!userSnap.exists) {
+//       return res.status(404).json({ success: false, message: 'User not found' });
+//     }
 
-    // 3. Fetch all batches
-    const remainingSnap = await db.collection('RemainingBalance').get();
-    if (remainingSnap.empty) {
-      return res.json({ success: true, claimed: [], skipped: [], message: 'No giveaways available' });
-    }
+//     // 3. Fetch all batches
+//     const remainingSnap = await db.collection('RemainingBalance').get();
+//     if (remainingSnap.empty) {
+//       return res.json({ success: true, claimed: [], skipped: [], message: 'No giveaways available' });
+//     }
 
-    const claimed = [];
-    const skipped = [];
+//     const claimed = [];
+//     const skipped = [];
 
-    // 4. Process each batch in its own transaction (independent)
-    for (const remDoc of remainingSnap.docs) {
-      const rem = { id: remDoc.id, ...remDoc.data() };
+//     // 4. Process each batch in its own transaction (independent)
+//     for (const remDoc of remainingSnap.docs) {
+//       const rem = { id: remDoc.id, ...remDoc.data() };
 
-      if (!rem.typesOfgiveaway || !rem.amount || rem.amount <= 0) {
-        skipped.push({ batchId: rem.id, reason: 'invalid_batch' });
-        continue;   // 👈 continue, never return
-      }
+//       if (!rem.typesOfgiveaway || !rem.amount || rem.amount <= 0) {
+//         skipped.push({ batchId: rem.id, reason: 'invalid_batch' });
+//         continue;   // 👈 continue, never return
+//       }
 
-      const result = await processGiveawayClaim(userPhone, rem);
-      if (result.claimed) {
-        claimed.push(result.details);
-      } else {
-        skipped.push({ batchId: rem.id, reason: result.reason });
-      }
-    }
+//       const result = await processGiveawayClaim(userPhone, rem);
+//       if (result.claimed) {
+//         claimed.push(result.details);
+//       } else {
+//         skipped.push({ batchId: rem.id, reason: result.reason });
+//       }
+//     }
 
-    return res.json({
-      success: true,
-      claimed,
-      skipped,
-      message: claimed.length
-        ? `Claimed ${claimed.length} giveaway(s)`
-        : 'No eligible giveaways',
-    });
+//     return res.json({
+//       success: true,
+//       claimed,
+//       skipped,
+//       message: claimed.length
+//         ? `Claimed ${claimed.length} giveaway(s)`
+//         : 'No eligible giveaways',
+//     });
 
-  } catch (error) {
-    console.error('Giveaway claim error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to process giveaway' });
-  }
-});
+//   } catch (error) {
+//     console.error('Giveaway claim error:', error);
+//     return res.status(500).json({ success: false, message: 'Failed to process giveaway' });
+//   }
+// });
 
 // --- Helper: process one batch atomically ---
 // async function processGiveawayClaim(userPhone, rem) {
@@ -3433,6 +3433,79 @@ app.post('/api/giveaway/claim', async (req, res) => {
 //     };
 //   });
 // }
+
+app.post('/api/giveaway/claim', async (req, res) => {
+  try {
+    // 1. Verify identity
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ')) {
+      return res.status(401).json({ success: false, message: 'No token provided' });
+    }
+    let decoded;
+    try {
+      decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+    } catch (error) {
+      console.error('Token verification failed:', error.message);
+      return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+    }
+
+    // 🚨 THE FIX: Use the custom claim if available, otherwise fallback to the uid
+    // Since you set the uid to be the formatted phone number during login, decoded.uid is safe to use.
+    const userPhone = decoded.phone_number || decoded.uid;
+
+    if (!userPhone) {
+      // If both are missing, then the token is truly malformed or created incorrectly
+      console.log("Decoded token missing uid:", decoded);
+      return res.status(400).json({ success: false, message: 'No phone number in token' });
+    }
+
+    // 2. Verify user exists
+    const userRef = db.collection('users').doc(userPhone);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    // 3. Fetch all batches
+    const remainingSnap = await db.collection('RemainingBalance').get();
+    if (remainingSnap.empty) {
+      return res.json({ success: true, claimed: [], skipped: [], message: 'No giveaways available' });
+    }
+
+    const claimed = [];
+    const skipped = [];
+
+    // 4. Process each batch in its own transaction (independent)
+    for (const remDoc of remainingSnap.docs) {
+      const rem = { id: remDoc.id, ...remDoc.data() };
+
+      if (!rem.typesOfgiveaway || !rem.amount || rem.amount <= 0) {
+        skipped.push({ batchId: rem.id, reason: 'invalid_batch' });
+        continue;   // 👈 continue, never return
+      }
+
+      const result = await processGiveawayClaim(userPhone, rem);
+      if (result.claimed) {
+        claimed.push(result.details);
+      } else {
+        skipped.push({ batchId: rem.id, reason: result.reason });
+      }
+    }
+
+    return res.json({
+      success: true,
+      claimed,
+      skipped,
+      message: claimed.length
+        ? `Claimed ${claimed.length} giveaway(s)`
+        : 'No eligible giveaways',
+    });
+
+  } catch (error) {
+    console.error('Giveaway claim error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to process giveaway' });
+  }
+});
 
 async function processGiveawayClaim(userPhone, rem) {
   // ─────────────────────────────────────────────────────────
@@ -3626,7 +3699,7 @@ app.post('/api/auth/set-transfer-pin', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const phone = decoded.phone_number;
+    const phone = decoded.phone_number || decoded.uid;
     if (!phone) return res.status(400).json({ success: false, message: 'No phone in token' });
 
     const { pin, pin2 } = req.body;
@@ -3674,7 +3747,7 @@ app.post('/api/auth/verify-transfer-pin', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const phone = decoded.phone_number;
+    const phone = decoded.phone_number || decoded.uid;
     if (!phone) return res.status(400).json({ success: false, message: 'No phone in token' });
 
     const { pin } = req.body;
@@ -3734,7 +3807,7 @@ app.post('/api/user/language', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const phone = decoded.phone_number;
+    const phone = decoded.phone_number || decoded.uid;
     if (!phone) return res.status(400).json({ success: false, message: 'No phone in token' });
 
     const { language } = req.body;
@@ -3765,7 +3838,7 @@ app.post('/api/transfer/pending', async (req, res) => {
     } catch {
       return res.status(401).json({ success: false, message: 'Invalid or expired token' });
     }
-    const senderPhone = decoded.phone_number;
+    const senderPhone =  decoded.phone_number || decoded.uid;
     if (!senderPhone) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -4153,7 +4226,7 @@ app.post('/register-merchant', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const phonenumber = decoded.phone_number;
+    const phonenumber =  decoded.phone_number || decoded.uid;
     if (!phonenumber) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -8092,7 +8165,7 @@ app.post('/create-xpress-wallet', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number;
+    userId = decoded.phone_number || decoded.uid;
     if (!userId) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -9170,7 +9243,7 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number;
+    userId =  decoded.phone_number || decoded.uid;
     if (!userId) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -10349,7 +10422,7 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number;
+    userId =  decoded.phone_number || decoded.uid;
     if (!userId) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -10838,8 +10911,12 @@ app.post('/api/beneficiaries/transfr', async (req, res) => {
     if (!authHeader?.startsWith('Bearer ')) {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
+    
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const ownerPhone = decoded.phone_number;
+    
+    // 🚨 THE FIX: Use the custom claim if available, otherwise fallback to the uid
+    const ownerPhone = decoded.phone_number || decoded.uid;
+    
     if (!ownerPhone) {
       return res.status(400).json({ success: false, message: 'No phone number in token' });
     }
@@ -10869,7 +10946,7 @@ app.post('/api/beneficiaries/transfr', async (req, res) => {
         // fcm intentionally not stored — read at send time from the user doc
       });
     } catch (e) {
-      if (e.code === 6) {
+      if (e.code === 6) { // Firestore ALREADY_EXISTS error code
         return res.status(409).json({ success: false, message: 'Beneficiary already saved' });
       }
       throw e;
@@ -10899,7 +10976,7 @@ app.post('/api/applicant', async (req, res) => {
     } catch {
       return res.status(401).json({ success: false, message: 'Invalid or expired token' });
     }
-    const phonenumber = decoded.phone_number;
+    const phonenumber =  decoded.phone_number || decoded.uid;
     if (!phonenumber) {
       return res.status(400).json({ success: false, message: 'No phone number in token' });
     }
@@ -11050,7 +11127,7 @@ app.post('/api/signatories', async (req, res) => {
     const authHeader = req.headers.authorization;
     if (!authHeader?.startsWith('Bearer ')) return res.status(401)
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const phoneNumber = decoded.phone_number;
+    const phoneNumber =  decoded.phone_number || decoded.uid;
     if (!phoneNumber) return res.status(400)
 
     const { name, phonenumber: signatoryPhone } = req.body;
@@ -16025,7 +16102,7 @@ app.post('/xpress-customer-data', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number;
+    userId =  decoded.phone_number || decoded.uid;
     if (!userId) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -16320,7 +16397,7 @@ app.post('/wallet-to-wallet', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number;
+    userId =  decoded.phone_number || decoded.uid;
     if (!userId) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -20195,7 +20272,7 @@ app.post('/wallet-to-ticket', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const userId = decoded.phone_number;
+    const userId =  decoded.phone_number || decoded.uid;
     if (!userId) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -20576,7 +20653,7 @@ app.post('/api/user/verify-pin', async (req, res) => {
     }
 
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const userId = decoded.phone_number;
+    const userId =  decoded.phone_number || decoded.uid;
 
     const { pin } = req.body;
     if (!pin) {
@@ -20617,7 +20694,7 @@ app.post('/transfer-scan', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const senderPhone = decoded.phone_number;
+    const senderPhone =  decoded.phone_number || decoded.uid;
     if (!senderPhone) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -21222,7 +21299,7 @@ app.post('/voucher-scan', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const redeemerPhone = decoded.phone_number;
+    const redeemerPhone = decoded.phone_number || decoded.uid;
     if (!redeemerPhone) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -21637,7 +21714,7 @@ app.post('/ticket-scan', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const redeemerPhone = decoded.phone_number;
+    const redeemerPhone =  decoded.phone_number || decoded.uid;
     if (!redeemerPhone) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -24153,7 +24230,7 @@ app.post('/health-scan', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const redeemerPhone = decoded.phone_number;
+    const redeemerPhone =  decoded.phone_number || decoded.uid;
     if (!redeemerPhone) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -25083,7 +25160,7 @@ app.post('/save-giver', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    const phonenumber = decoded.phone_number;
+    const phonenumber = decoded.phone_number || decoded.uid;
     if (!phonenumber) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
@@ -26105,7 +26182,7 @@ app.post('/sync-xpress-transactions', async (req, res) => {
       return res.status(401).json({ success: false, message: 'No token provided' });
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number;
+    userId =  decoded.phone_number || decoded.uid;
     if (!userId) {
       return res.status(400).json({ success: false, message: 'No phone in token' });
     }
