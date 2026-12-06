@@ -2060,90 +2060,236 @@ app.delete('/api/beneficiaries/bank/:accountNumber', verifyToken, async (req, re
 });
 
 
+// app.post('/api/auth/verify-login-passcode', async (req, res) => {
+//   try {
+//     const { phone, passcode } = req.body;
+
+//     if (!phone || typeof phone !== 'string' || !/^\+[1-9]\d{6,14}$/.test(phone)) {
+//       return res.status(400).json({ success: false, message: 'Invalid phone' });
+//     }
+//     if (!passcode || typeof passcode !== 'string' || !/^\d{4,8}$/.test(passcode)) {
+//       return res.status(400).json({ success: false, message: 'Invalid passcode format' });
+//     }
+
+//     // Rate limit check
+//     const rl = checkRateLimit(phone);
+//     if (!rl.allowed) {
+//       return res.status(429).json({
+//         success: false,
+//         code: 'RATE_LIMITED',
+//         message: 'Too many failed attempts. Try again later.',
+//         retryAfterMs: rl.retryAfterMs,
+//       });
+//     }
+
+//     const userSnap = await db.collection('users').doc(phone).get();
+
+//     if (!userSnap.exists) {
+//       await bcrypt.compare(passcode, DUMMY_HASH);   // timing mitigation
+//       recordFailure(phone);
+//       return res.status(404).json({
+//         success: false,
+//         code: 'USER_NOT_FOUND',
+//         message: 'User does not exist',
+//       });
+//     }
+
+//     const userData = userSnap.data();
+//     // Support both current (loginPasscode) and legacy (passcode) fields
+//     const stored = userData.loginPasscode || userData.passcode;
+
+//     if (!stored) {
+//       recordFailure(phone);
+//       return res.status(400).json({
+//         success: false,
+//         code: 'NO_PASSCODE',
+//         message: 'No passcode set on this account',
+//       });
+//     }
+
+//     let ok;
+//     let needsMigration = false;
+
+//     if (stored.startsWith('$2')) {
+//       ok = await bcrypt.compare(passcode, stored);
+//     } else {
+//       // Legacy plaintext — compare, then migrate on success
+//       ok = passcode === stored;
+//       needsMigration = ok;
+//     }
+
+//     if (!ok) {
+//       recordFailure(phone);
+//       const attemptsLeft = Math.max(0, MAX_ATTEMPTS - (loginAttempts.get(phone)?.count || 0));
+//       return res.status(401).json({
+//         success: false,
+//         code: 'INVALID_PASSCODE',
+//         message: 'Incorrect passcode',
+//         attemptsLeft,
+//       });
+//     }
+
+//     clearAttempts(phone);
+
+//     if (needsMigration) {
+//       const hashed = await bcrypt.hash(passcode, 10);
+//       await db.collection('users').doc(phone).update({ loginPasscode: hashed });
+//       console.log(`Migrated plaintext passcode to bcrypt for ${phone}`);
+//     }
+
+//     return res.json({ success: true, message: 'Passcode verified' });
+
+//   } catch (error) {
+//     console.error('verify-login-passcode error:', error);
+//     return res.status(500).json({ success: false, message: 'Verification failed' });
+//   }
+// })
+
+const formatPhone = (input) => {
+  const raw = (input || '').trim().replace(/[\s-]/g, '');
+  if (raw.startsWith('+')) return raw;
+  if (raw.startsWith('0')) return `+234${raw.slice(1)}`;
+  if (raw.startsWith('234')) return `+${raw}`;
+  return `+234${raw}`;
+};
+
 app.post('/api/auth/verify-login-passcode', async (req, res) => {
   try {
     const { phone, passcode } = req.body;
-
-    if (!phone || typeof phone !== 'string' || !/^\+[1-9]\d{6,14}$/.test(phone)) {
-      return res.status(400).json({ success: false, message: 'Invalid phone' });
-    }
-    if (!passcode || typeof passcode !== 'string' || !/^\d{4,8}$/.test(passcode)) {
-      return res.status(400).json({ success: false, message: 'Invalid passcode format' });
+    
+    if (!phone || !passcode) {
+      return res.status(400).json({ success: false, message: 'Missing phone or passcode' });
     }
 
-    // Rate limit check
-    const rl = checkRateLimit(phone);
-    if (!rl.allowed) {
-      return res.status(429).json({
-        success: false,
-        code: 'RATE_LIMITED',
-        message: 'Too many failed attempts. Try again later.',
-        retryAfterMs: rl.retryAfterMs,
-      });
+    const formattedPhone = formatPhone(phone);
+    const userRef = db.collection('users').doc(formattedPhone);
+    const userDoc = await userRef.get();
+
+    if (!userDoc.exists) {
+      return res.status(404).json({ success: false, code: 'USER_NOT_FOUND', message: 'User does not exist' });
     }
 
-    const userSnap = await db.collection('users').doc(phone).get();
+    const userData = userDoc.data();
+    const storedPasscode = userData.passcode || userData.loginPasscode;
 
-    if (!userSnap.exists) {
-      await bcrypt.compare(passcode, DUMMY_HASH);   // timing mitigation
-      recordFailure(phone);
-      return res.status(404).json({
-        success: false,
-        code: 'USER_NOT_FOUND',
-        message: 'User does not exist',
-      });
+    if (!storedPasscode) {
+      return res.status(400).json({ success: false, code: 'NO_PASSCODE', message: 'No passcode set on this account' });
     }
 
-    const userData = userSnap.data();
-    // Support both current (loginPasscode) and legacy (passcode) fields
-    const stored = userData.loginPasscode || userData.passcode;
+    // Verify the bcrypt hash
+    const isValid = await bcrypt.compare(passcode, storedPasscode);
 
-    if (!stored) {
-      recordFailure(phone);
-      return res.status(400).json({
-        success: false,
-        code: 'NO_PASSCODE',
-        message: 'No passcode set on this account',
-      });
+    if (!isValid) {
+      return res.status(401).json({ success: false, code: 'INVALID_PASSCODE', message: 'Incorrect passcode' });
     }
 
-    let ok;
-    let needsMigration = false;
-
-    if (stored.startsWith('$2')) {
-      ok = await bcrypt.compare(passcode, stored);
-    } else {
-      // Legacy plaintext — compare, then migrate on success
-      ok = passcode === stored;
-      needsMigration = ok;
-    }
-
-    if (!ok) {
-      recordFailure(phone);
-      const attemptsLeft = Math.max(0, MAX_ATTEMPTS - (loginAttempts.get(phone)?.count || 0));
-      return res.status(401).json({
-        success: false,
-        code: 'INVALID_PASSCODE',
-        message: 'Incorrect passcode',
-        attemptsLeft,
-      });
-    }
-
-    clearAttempts(phone);
-
-    if (needsMigration) {
-      const hashed = await bcrypt.hash(passcode, 10);
-      await db.collection('users').doc(phone).update({ loginPasscode: hashed });
-      console.log(`Migrated plaintext passcode to bcrypt for ${phone}`);
-    }
-
-    return res.json({ success: true, message: 'Passcode verified' });
+    return res.status(200).json({ success: true, message: 'Passcode verified' });
 
   } catch (error) {
-    console.error('verify-login-passcode error:', error);
-    return res.status(500).json({ success: false, message: 'Verification failed' });
+    console.error('Verify Passcode Error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
+
+app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
+  try {
+    const { phone, otp, reference } = req.body;
+    
+    if (!phone || !otp || !reference) {
+      return res.status(400).json({ success: false, message: 'Missing required fields' });
+    }
+
+    const formattedPhone = formatPhone(phone);
+
+    // Call Flutterwave API to validate OTP
+    const flwResponse = await axios.post(
+      'https://api.flutterwave.com/v3/otps/validate',
+      {
+        reference: reference,
+        otp: otp,
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${FLW_SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    if (flwResponse.data.status !== 'success') {
+      throw new Error(flwResponse.data.message || 'Invalid OTP');
+    }
+
+    // 🚨 OTP IS VALID! 🚨
+    // Now, create a Firebase Custom Token using the phone number as the UID
+    const customToken = await admin.auth().createCustomToken(formattedPhone);
+
+    return res.status(200).json({ 
+      success: true, 
+      customToken: customToken,
+      message: 'OTP verified successfully' 
+    });
+
+  } catch (error) {
+    console.error('Verify OTP Error:', error.response?.data || error.message);
+    return res.status(401).json({ 
+      success: false, 
+      message: error.response?.data?.message || 'Invalid or expired OTP' 
+    });
+  }
+});
+
+app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
+  try {
+    const { phone } = req.body;
+    
+    if (!phone) {
+      return res.status(400).json({ success: false, message: 'Phone number is required' });
+    }
+
+    const formattedPhone = formatPhone(phone);
+
+    // Call Flutterwave API to send OTP
+    // Note: Flutterwave requires the phone number without the '+' sign for their API
+
+      const flwResponse = await axios.post(
+       'https://api.flutterwave.com/v3/otps',
+     {
+        phone_number: formattedPhone.replace('+', ''), 
+        medium: 'sms',
+        length: 6,
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    if (flwResponse.data.status !== 'success') {
+      throw new Error(flwResponse.data.message || 'Flutterwave failed to send OTP');
+    }
+
+    // Flutterwave returns a reference ID that we MUST use to verify the OTP later
+    const reference = flwResponse.data.data.reference;
+
+    return res.status(200).json({ 
+      success: true, 
+      reference: reference,
+      message: 'OTP sent successfully' 
+    });
+
+  } catch (error) {
+    console.error('Send OTP Error:', error.response?.data || error.message);
+    return res.status(500).json({ 
+      success: false, 
+      message: error.response?.data?.message || 'Failed to send OTP via Flutterwave' 
+    });
+  }
+});
+
+
 
 // ─────────────────────────────────────────────────────
 // STEP 1 — Initiate: check if user exists
@@ -15916,7 +16062,7 @@ app.post('/xpress-customer-data', async (req, res) => {
           
           // Generate a new 10-digit card number
           const newHealthCardNumber = Math.floor(1000000000 + Math.random() * 9000000000).toString();
-          const newHealthDocId = db.collection('health').doc().id;
+          const newHealthDocId = db.collection('health').doc(newHealthCardNumber);
 
           // Create the new health voucher by copying the source and overriding specific fields
           const newHealthData = {
@@ -15941,8 +16087,8 @@ app.post('/xpress-customer-data', async (req, res) => {
 
           // Save to both user subcollection and global collection
           const batch = db.batch();
-          const userHealthRef = db.collection('users').doc(userId).collection('health').doc(newHealthDocId);
-          const globalHealthRef = db.collection('health').doc(newHealthDocId);
+          const userHealthRef = db.collection('users').doc(userId).collection('health').doc(newHealthCardNumber);
+          const globalHealthRef = db.collection('health').doc(newHealthCardNumber);
           
           batch.set(userHealthRef, newHealthData);
           batch.set(globalHealthRef, newHealthData);
