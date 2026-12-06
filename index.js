@@ -2309,7 +2309,8 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
     console.error('Send OTP Error:', error.response?.data || error.message);
     return res.status(500).json({ 
       success: false, 
-      message: error.response?.data?.message || 'Failed to send OTP via Flutterwave' 
+      message: error.response?.data?.message 
+      // || 'Failed to send OTP via Flutterwave' 
     });
   }
 });
