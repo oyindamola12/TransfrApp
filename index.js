@@ -2191,78 +2191,7 @@ app.post('/api/auth/verify-login-passcode', async (req, res) => {
   }
 });
 
-app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
-  try {
-    const { phone, otp, reference } = req.body;
-    
-    if (!phone || !otp || !reference) {
-      return res.status(400).json({ success: false, message: 'Missing required fields' });
-    }
 
-    const formattedPhone = formatPhone(phone);
-
-    // 1. Construct the URL with the reference as a path parameter
-    const flwValidateUrl = `https://api.flutterwave.com/v3/otps/${reference}/validate`;
-
-    // 2. Call Flutterwave API to validate OTP
-    const flwResponse = await axios.post(
-      flwValidateUrl,
-      {
-        otp: otp, // Only send the OTP in the body
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
-          'Content-Type': 'application/json',
-        },
-      }
-    );
-
-    if (flwResponse.data.status !== 'success') {
-      throw new Error(flwResponse.data.message || 'Invalid OTP');
-    }
-
-    // 🚨 OTP IS VALID! 🚨
-    const uid = formattedPhone;
-
-    // 3. Ensure the user exists in Firebase Auth before setting claims
-    // (setCustomUserClaims throws an error if the user doesn't exist)
-    try {
-      await admin.auth().getUser(uid);
-    } catch (err) {
-      if (err.code === 'auth/user-not-found') {
-        await admin.auth().createUser({ uid: uid });
-      } else {
-        throw err; // Re-throw if it's a different error
-      }
-    }
-
-    // 4. CRITICAL: Permanently attach the phone_number claim to the user
-    await admin.auth().setCustomUserClaims(uid, {
-      phone_number: formattedPhone, 
-    });
-
-    // 5. Create the Firebase Custom Token (with the claim included for the initial login)
-    const customToken = await admin.auth().createCustomToken(uid, {
-      phone_number: formattedPhone, 
-    });
-
-    return res.status(200).json({ 
-      success: true, 
-      customToken: customToken,
-      message: 'OTP verified successfully' 
-    });
-
-  } catch (error) {
-    // Log the full error from Flutterwave or Firebase for easier debugging
-    console.error('Verify OTP Error:', error.response?.data || error.message);
-    
-    return res.status(401).json({ 
-      success: false, 
-      message: error.response?.data?.message || error.message || 'Invalid or expired OTP' 
-    });
-  }
-});
 app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   try {
     const { phone } = req.body;
@@ -2339,9 +2268,156 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   }
 });
 
+// app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
+//   try {
+//     const { phone, otp, reference } = req.body;
+    
+//     if (!phone || !otp || !reference) {
+//       return res.status(400).json({ success: false, message: 'Missing required fields' });
+//     }
+
+//     const formattedPhone = formatPhone(phone);
+
+//     // 1. Construct the URL with the reference as a path parameter
+//     const flwValidateUrl = `https://api.flutterwave.com/v3/otps/${reference}/validate`;
+
+//     // 2. Call Flutterwave API to validate OTP
+//     const flwResponse = await axios.post(
+//       flwValidateUrl,
+//       {
+//         otp: otp, // Only send the OTP in the body
+//       },
+//       {
+//         headers: {
+//           Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
+//           'Content-Type': 'application/json',
+//         },
+//       }
+//     );
+
+//     if (flwResponse.data.status !== 'success') {
+//       throw new Error(flwResponse.data.message || 'Invalid OTP');
+//     }
+
+//     // 🚨 OTP IS VALID! 🚨
+//     const uid = formattedPhone;
+
+//     // 3. Ensure the user exists in Firebase Auth before setting claims
+//     // (setCustomUserClaims throws an error if the user doesn't exist)
+//     try {
+//       await admin.auth().getUser(uid);
+//     } catch (err) {
+//       if (err.code === 'auth/user-not-found') {
+//         await admin.auth().createUser({ uid: uid });
+//       } else {
+//         throw err; // Re-throw if it's a different error
+//       }
+//     }
+
+//       // 5. Create the Firebase Custom Token (with the claim included for the initial login)
+//     const customToken = await admin.auth().createCustomToken(uid, {
+//       phone_number: formattedPhone, 
+//     });
+
+//     // 4. CRITICAL: Permanently attach the phone_number claim to the user
+//     await admin.auth().setCustomUserClaims(uid, {
+//       phone_number: formattedPhone, 
+//     });
+
+  
+//     return res.status(200).json({ 
+//       success: true, 
+//       customToken: customToken,
+//       message: 'OTP verified successfully' 
+//     });
+
+//   } catch (error) {
+//     // Log the full error from Flutterwave or Firebase for easier debugging
+//     console.error('Verify OTP Error:', error.response?.data || error.message);
+    
+//     return res.status(401).json({ 
+//       success: false, 
+//       message: error.response?.data?.message || error.message || 'Invalid or expired OTP' 
+//     });
+//   }
+// });
 // ─────────────────────────────────────────────────────
 // STEP 1 — Initiate: check if user exists
 // ─────────────────────────────────────────────────────
+
+app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
+  try {
+    const { phone, otp, reference } = req.body;
+    
+    if (!phone || !otp || !reference) {
+      return res.status(400).json({ success: false, message: 'Missing required fields' });
+    }
+
+    const formattedPhone = formatPhone(phone);
+
+    // 1. Construct the URL with the reference as a path parameter
+    const flwValidateUrl = `https://api.flutterwave.com/v3/otps/${reference}/validate`;
+
+    // 2. Call Flutterwave API to validate OTP
+    const flwResponse = await axios.post(
+      flwValidateUrl,
+      {
+        otp: otp, // Only send the OTP in the body
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    if (flwResponse.data.status !== 'success') {
+      throw new Error(flwResponse.data.message || 'Invalid OTP');
+    }
+
+    // 🚨 OTP IS VALID! 🚨
+    const uid = formattedPhone;
+
+    // 3. Ensure the user exists in Firebase Auth before setting claims
+    try {
+      await admin.auth().getUser(uid);
+    } catch (err) {
+      if (err.code === 'auth/user-not-found') {
+        await admin.auth().createUser({ uid: uid });
+      } else {
+        throw err; 
+      }
+    }
+
+    // 4. CRITICAL: Permanently attach the phone_number claim to the user profile
+    // This ensures ALL future ID tokens generated for this user will have the phone number.
+    await admin.auth().setCustomUserClaims(uid, {
+      phone_number: formattedPhone, 
+    });
+
+    // 5. Create the Firebase Custom Token (included for the immediate login)
+    const customToken = await admin.auth().createCustomToken(uid, {
+      phone_number: formattedPhone, 
+    });
+
+    return res.status(200).json({ 
+      success: true, 
+      customToken: customToken,
+      message: 'OTP verified successfully' 
+    });
+
+  } catch (error) {
+    console.error('Verify OTP Error:', error.response?.data || error.message);
+    
+    return res.status(401).json({ 
+      success: false, 
+      message: error.response?.data?.message || error.message || 'Invalid or expired OTP' 
+    });
+  }
+});
+
+
 app.post('/api/auth/reset-passcode/initiate', async (req, res) => {
   try {
     const { phone } = req.body;
