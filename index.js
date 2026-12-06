@@ -2201,12 +2201,13 @@ app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
 
     const formattedPhone = formatPhone(phone);
 
-    // Call Flutterwave API to validate OTP
+    // 👈 THE FIX: Construct the URL with the reference as a path parameter
+    const flwValidateUrl = `https://api.flutterwave.com/v3/otps/${reference}/validate`;
+
     const flwResponse = await axios.post(
-      'https://api.flutterwave.com/v3/otps/validate',
+      flwValidateUrl,
       {
-        reference: reference,
-        otp: otp,
+        otp: otp, // 👈 Only send the OTP in the body
       },
       {
         headers: {
@@ -2231,10 +2232,11 @@ app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
     });
 
   } catch (error) {
+    // Log the full error from Flutterwave for easier debugging
     console.error('Verify OTP Error:', error.response?.data || error.message);
     return res.status(401).json({ 
       success: false, 
-      message: error.response?.data?.message 
+      message: error.response?.data?.message || 'Invalid or expired OTP' 
     });
   }
 });
