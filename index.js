@@ -2238,7 +2238,6 @@ app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
     });
   }
 });
-
 app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   try {
     const { phone } = req.body;
@@ -2249,19 +2248,40 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
 
     const formattedPhone = formatPhone(phone);
 
-    // Call Flutterwave API to send OTP
-    // Note: Flutterwave requires the phone number without the '+' sign for their API
+    // 1. Fetch user details from Firestore to build the customer object
+    const userSnap = await db.collection('users').doc(formattedPhone).get();
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+    const userData = userSnap.data();
+    
+    // Fallbacks in case the user doesn't have a name or email saved
+    const customerName = userData.firstname || 'Transfr User';
+    // Ensure name is not longer than 10 characters (Flutterwave requirement)
+    const shortName = customerName.substring(0, 10); 
+    const customerEmail = userData.email || `${formattedPhone.replace('+', '')}@transfr.com`;
 
-      const flwResponse = await axios.post(
-       'https://api.flutterwave.com/v3/otps',
-     {
-        phone_number: formattedPhone.replace('+', ''), 
-        medium: 'sms',
-        length: 6,
+    // 2. Build the correct payload
+    const flwPayload = {
+      length: 6,
+      customer: {
+        name: shortName,
+        email: customerEmail,
+        phone: formattedPhone,
       },
+      sender: 'Transfr',
+      send: true,
+      medium: 'sms',
+      expiry: 5, // 5 minutes
+    };
+
+    // 3. Send the request to Flutterwave
+    const flwResponse = await axios.post(
+      'https://api.flutterwave.com/v3/otps',
+      flwPayload,
       {
         headers: {
-          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
+          Authorization: `Bearer ${FLW_SECRET_KEY}`,
           'Content-Type': 'application/json',
         },
       }
@@ -2271,12 +2291,17 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
       throw new Error(flwResponse.data.message || 'Flutterwave failed to send OTP');
     }
 
-    // Flutterwave returns a reference ID that we MUST use to verify the OTP later
-    const reference = flwResponse.data.data.reference;
+    // Flutterwave returns an array of references, one for each medium.
+    // We need the one for 'sms'.
+    const smsReference = flwResponse.data.data.find(d => d.medium === 'sms')?.reference;
+
+    if (!smsReference) {
+      throw new Error('Flutterwave did not return an SMS reference');
+    }
 
     return res.status(200).json({ 
       success: true, 
-      reference: reference,
+      reference: smsReference,
       message: 'OTP sent successfully' 
     });
 
@@ -2288,8 +2313,6 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
     });
   }
 });
-
-
 
 // ─────────────────────────────────────────────────────
 // STEP 1 — Initiate: check if user exists
