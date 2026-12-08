@@ -7969,7 +7969,323 @@ const migrateTransfrCredit = async (
 //     });
 //   }
 // });
+app.post('/create-xpress-wallet', async (req, res) => {
+  // ─────────────────────────────────────────────────────
+  // 🔒 AUTH: derive userId from verified token
+  // ─────────────────────────────────────────────────────
+  let userId;
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ')) {
+      return res.status(401).json({ success: false, message: 'No token provided' });
+    }
+    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+    userId = decoded.phone_number || decoded.uid;
+    if (!userId) {
+      return res.status(400).json({ success: false, message: 'No phone in token' });
+    }
+  } catch {
+    return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+  }
 
+  try {
+    const {
+      bvn,
+      firstName,
+      lastName,
+      dateOfBirth,
+      email,
+      address,
+      transactionNo,
+      fcmToken 
+    } = req.body;
+
+    // ─────────────────────────────────────────────────────
+    // 1. FETCH USER TO CHECK ACCOUNT TYPE
+    // ─────────────────────────────────────────────────────
+    const userRef = db.collection('users').doc(userId);
+    const userDoc = await userRef.get();
+
+    if (!userDoc.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const userData = userDoc.data();
+    
+    // Check if the user is an individual (handling possible localized strings from signup)
+    const isIndividual = 
+      userData.accountType === 'individual' || 
+      userData.accountType === 'enìkan' || 
+      userData.accountType === 'daiɗaiku' || 
+      userData.accountType === 'otu onye';
+
+    // ─────────────────────────────────────────────────────
+    // 2. VALIDATE
+    // ─────────────────────────────────────────────────────
+    if (!bvn || !firstName || !dateOfBirth || !email || !address || !transactionNo) {
+      return res.status(400).json({ success: false, message: 'Missing required fields' });
+    }
+
+    // 👈 CONDITIONAL VALIDATION: Last name is required ONLY for individuals
+    if (isIndividual && (!lastName || !lastName.trim())) {
+      return res.status(400).json({ success: false, message: 'Last name is required for individual accounts' });
+    }
+
+    // Safely default to empty string for businesses
+    const finalLastName = lastName || '';
+
+    if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
+      return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
+    }
+
+    const cleanBvn = String(bvn).replace(/\D/g, '');
+    if (cleanBvn.length !== 11) {
+      return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
+    }
+
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      return res.status(400).json({ success: false, message: 'Invalid email' });
+    }
+
+    const dob = new Date(dateOfBirth);
+    if (isNaN(dob.getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid date of birth' });
+    }
+    const ageYears = (Date.now() - dob.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+    if (ageYears < 18) {
+      return res.status(400).json({ success: false, message: 'Must be 18 or older' });
+    }
+    const formattedDob = dob.toISOString().split('T')[0];
+
+    const cleanPhone = userId.replace(/\D/g, '');
+    if (cleanPhone.length < 10) {
+      return res.status(400).json({ success: false, message: 'Invalid phone number in token' });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 3. FIRESTORE REFERENCES & IDEMPOTENCY
+    // ─────────────────────────────────────────────────────
+    const createLogRef = userRef.collection('Transactions').doc(transactionNo);
+    const existingLog = await createLogRef.get();
+
+    // Idempotency — if this exact transaction already succeeded, return success
+    if (existingLog.exists && existingLog.data().status === 'success') {
+      const d = existingLog.data();
+      return res.status(200).json({
+        success: true,
+        message: 'Wallet already created',
+        data: {
+          customerId: d.customerId,
+          walletId: d.walletId,
+          accountNumber: d.accountNumber,
+          accountName: d.accountName,
+          bankName: d.bankName,
+          bankCode: d.bankCode,
+          tier: d.tier,
+        },
+      });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 4. PREVENT DUPLICATE XPRESS WALLET
+    // ─────────────────────────────────────────────────────
+    if (userData?.xpress?.customerId) {
+      return res.status(400).json({
+        success: false,
+        code: 'ALREADY_HAS_WALLET',
+        message: 'User already have an Xpress wallet',
+        data: { customerId: userData.xpress.customerId },
+      });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 5. CREATE WALLET ON XPRESS
+    // ─────────────────────────────────────────────────────
+    let xpressResponse;
+    try {
+      xpressResponse = await axios.post(
+        `${process.env.XPRESS_BASE_URL}/wallet`,
+        {
+          tier: 'TIER_1',
+          bvn: cleanBvn,
+          firstName,
+          lastName: finalLastName, // 👈 Use finalLastName (empty string for business)
+          dateOfBirth: formattedDob,
+          phoneNumber: cleanPhone,
+          email,
+          address,
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          timeout: 30000,
+        },
+      );
+    } catch (xpressError) {
+      console.error('XPRESS CREATE WALLET ERROR:', {
+        status: xpressError.response?.status,
+        message: xpressError.response?.data?.message,
+      });
+      return res.status(xpressError.response?.status || 400).json({
+        success: false,
+        message: xpressError.response?.data?.message || 'Failed to create Xpress wallet',
+      });
+    }
+
+    const customer = xpressResponse.data?.customer;
+    const wallet = xpressResponse.data?.wallet;
+
+    if (!customer?.id || !wallet?.id || !wallet?.accountNumber) {
+      console.error('XPRESS create returned without customer/wallet/accountNumber');
+      return res.status(500).json({
+        success: false,
+        message: 'Xpress wallet created but account info missing',
+      });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 6. PREPARE NEW WALLET/CARD DATA
+    // ─────────────────────────────────────────────────────
+    const newCardId = wallet.accountNumber; 
+
+    const newCardRef = userRef.collection('Cards').doc(newCardId);
+    const newGlobalCardRef = db.collection('Cards').doc(newCardId);
+
+    const timeStampDate = admin.firestore.FieldValue.serverTimestamp();
+
+    const xpressReference = {
+      accountName: wallet.accountName || `${firstName} ${finalLastName}`.trim(), 
+      accountNumber: wallet.accountNumber || '',
+      accountReference: wallet.accountReference || '',
+      availableBalance: wallet.availableBalance || 0,
+      bankCode: wallet.bankCode || '',
+      bankName: wallet.bankName || 'Xpresswallet',
+      bookedBalance: wallet.bookedBalance || 0,
+      createdAt: new Date().toISOString(), 
+      currency: wallet.currency || 'NGN',
+      customerId: customer.id,
+      email: email,
+      firstName: firstName,
+      lastName: finalLastName, // 👈 Store finalLastName
+      lastSyncedAt: timeStampDate, 
+      status: wallet.status || 'ACTIVE',
+      updatedAt: new Date().toISOString(), 
+      walletId: wallet.id
+    };
+
+    // ─────────────────────────────────────────────────────
+    // 7. ATOMIC WRITES
+    // ─────────────────────────────────────────────────────
+    const batch = db.batch();
+
+    const cardData = {
+      balance: wallet.availableBalance || 0,
+      businessType: "ticket", 
+      cardName: {
+        firstname: firstName,
+        lastname: finalLastName // 👈 Store finalLastName
+      },
+      cardNumber: newCardId,
+      cardType: "wallet",
+      createdAt: timeStampDate,
+      fcm: fcmToken || userData.fcm || '',
+      firstname: firstName,
+      lastname: finalLastName, // 👈 Store finalLastName
+      num: 1,
+      phonenumber: userId,
+      updatedAt: timeStampDate,
+      xpress: xpressReference,
+      accountNumber: newCardId, 
+      nubanEnabled: true,
+    };
+
+    batch.set(newCardRef, cardData);
+    batch.set(newGlobalCardRef, cardData); 
+
+    // Update Root User Doc with TIER_1 and Xpress details
+    batch.set(
+      userRef,
+      {
+        xpress: xpressReference,
+        nubanEnabled: true,
+        tier: 'TIER_1',
+        updatedAt: timeStampDate,
+      },
+      { merge: true },
+    );
+
+    // Transaction log
+    batch.set(createLogRef, {
+      type: 'WalletCreated',
+      provider: 'xpress',
+      status: 'success',
+      userId,
+      newCardId,
+      customerId: customer.id,
+      walletId: wallet.id,
+      accountNumber: wallet.accountNumber,
+      accountName: wallet.accountName,
+      bankName: wallet.bankName,
+      tier: 'TIER_1',
+      paymentMethod: 'xpress',
+      transactionNo,
+      date: timeStampDate,
+    });
+
+    // Global log
+    batch.set(db.collection('AllTransaction').doc(transactionNo), {
+      type: 'WalletCreated',
+      provider: 'xpress',
+      userId,
+      newCardId,
+      customerId: customer.id,
+      walletId: wallet.id,
+      accountNumber: wallet.accountNumber,
+      tier: 'TIER_1',
+      status: 'success',
+      paymentMethod: 'xpress',
+      reference: transactionNo,
+      date: timeStampDate,
+    });
+
+    await batch.commit();
+
+    // ─────────────────────────────────────────────────────
+    // 8. RESPONSE
+    // ─────────────────────────────────────────────────────
+    return res.status(201).json({
+      success: true,
+      message: 'Wallet created successfully',
+      data: {
+        customerId: customer.id,
+        walletId: wallet.id,
+        accountNumber: wallet.accountNumber,
+        accountName: wallet.accountName,
+        bankName: wallet.bankName,
+        bankCode: wallet.bankCode,
+        accountReference: wallet.accountReference,
+        availableBalance: wallet.availableBalance || 0,
+        bookedBalance: wallet.bookedBalance || 0,
+        currency: wallet.currency || 'NGN',
+        status: wallet.status || 'ACTIVE',
+        tier: 'TIER_1',
+      },
+    });
+
+  } catch (error) {
+    console.error('CREATE WALLET ERROR:', {
+      message: error.message,
+      status: error.response?.status,
+      apiMessage: error.response?.data?.message,
+    });
+    return res.status(error.response?.status || 500).json({
+      success: false,
+      message: error.response?.data?.message || error.message || 'Unable to create wallet',
+    });
+  }
+});
 
 
 // app.post('/create-xpress-wallet', async (req, res) => {
@@ -8312,309 +8628,311 @@ const migrateTransfrCredit = async (
 //   }
 // });
 
-app.post('/create-xpress-wallet', async (req, res) => {
-  // ─────────────────────────────────────────────────────
-  // 🔒 AUTH: derive userId from verified token
-  // ─────────────────────────────────────────────────────
-  let userId;
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      return res.status(401).json({ success: false, message: 'No token provided' });
-    }
-    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId = decoded.phone_number || decoded.uid;
-    if (!userId) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
-  } catch {
-    return res.status(401).json({ success: false, message: 'Invalid or expired token' });
-  }
+// app.post('/create-xpress-wallet', async (req, res) => {
+//   // ─────────────────────────────────────────────────────
+//   // 🔒 AUTH: derive userId from verified token
+//   // ─────────────────────────────────────────────────────
+//   let userId;
+//   try {
+//     const authHeader = req.headers.authorization;
+//     if (!authHeader?.startsWith('Bearer ')) {
+//       return res.status(401).json({ success: false, message: 'No token provided' });
+//     }
+//     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+//     userId = decoded.phone_number || decoded.uid;
+//     if (!userId) {
+//       return res.status(400).json({ success: false, message: 'No phone in token' });
+//     }
+//   } catch {
+//     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+//   }
 
-  try {
-    const {
-      bvn,
-      firstName,
-      lastName,
-      dateOfBirth,
-      email,
-      address,
-      transactionNo,
-      fcmToken 
-    } = req.body;
+//   try {
+//     const {
+//       bvn,
+//       firstName,
+//       lastName,
+//       dateOfBirth,
+//       email,
+//       address,
+//       transactionNo,
+//       fcmToken 
+//     } = req.body;
 
-    // ─────────────────────────────────────────────────────
-    // 1. VALIDATE
-    // ─────────────────────────────────────────────────────
-    if (!bvn || !firstName || !lastName || !dateOfBirth || !email || !address || !transactionNo) {
-      return res.status(400).json({ success: false, message: 'Missing required fields' });
-    }
+//     // ─────────────────────────────────────────────────────
+//     // 1. VALIDATE
+//     // ─────────────────────────────────────────────────────
+//     if (!bvn || !firstName || !dateOfBirth || !email || !address || !transactionNo) {
+//       return res.status(400).json({ success: false, message: 'Missing required fields' });
+//     }
 
-    if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
-      return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
-    }
+//     if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
+//       return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
+//     }
 
-    const cleanBvn = String(bvn).replace(/\D/g, '');
-    if (cleanBvn.length !== 11) {
-      return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
-    }
+//     const cleanBvn = String(bvn).replace(/\D/g, '');
+//     if (cleanBvn.length !== 11) {
+//       return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
+//     }
 
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
-      return res.status(400).json({ success: false, message: 'Invalid email' });
-    }
+//     if (!/^\S+@\S+\.\S+$/.test(email)) {
+//       return res.status(400).json({ success: false, message: 'Invalid email' });
+//     }
 
-    const dob = new Date(dateOfBirth);
-    if (isNaN(dob.getTime())) {
-      return res.status(400).json({ success: false, message: 'Invalid date of birth' });
-    }
-    const ageYears = (Date.now() - dob.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
-    if (ageYears < 18) {
-      return res.status(400).json({ success: false, message: 'Must be 18 or older' });
-    }
-    const formattedDob = dob.toISOString().split('T')[0];
+//     const dob = new Date(dateOfBirth);
+//     if (isNaN(dob.getTime())) {
+//       return res.status(400).json({ success: false, message: 'Invalid date of birth' });
+//     }
+//     const ageYears = (Date.now() - dob.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+//     if (ageYears < 18) {
+//       return res.status(400).json({ success: false, message: 'Must be 18 or older' });
+//     }
+//     const formattedDob = dob.toISOString().split('T')[0];
 
-    const cleanPhone = userId.replace(/\D/g, '');
-    if (cleanPhone.length < 10) {
-      return res.status(400).json({ success: false, message: 'Invalid phone number in token' });
-    }
+//     const cleanPhone = userId.replace(/\D/g, '');
+//     if (cleanPhone.length < 10) {
+//       return res.status(400).json({ success: false, message: 'Invalid phone number in token' });
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 2. FIRESTORE REFERENCES
-    // ─────────────────────────────────────────────────────
-    const userRef = db.collection('users').doc(userId);
-    const createLogRef = userRef.collection('Transactions').doc(transactionNo);
+//     // ─────────────────────────────────────────────────────
+//     // 2. FIRESTORE REFERENCES
+//     // ─────────────────────────────────────────────────────
+//     const userRef = db.collection('users').doc(userId);
+//     const createLogRef = userRef.collection('Transactions').doc(transactionNo);
 
-    const [userDoc, existingLog] = await Promise.all([
-      userRef.get(),
-      createLogRef.get(),
-    ]);
+//     const [userDoc, existingLog] = await Promise.all([
+//       userRef.get(),
+//       createLogRef.get(),
+//     ]);
 
-    // Idempotency — if this exact transaction already succeeded, return success
-    if (existingLog.exists && existingLog.data().status === 'success') {
-      const d = existingLog.data();
-      return res.status(200).json({
-        success: true,
-        message: 'Wallet already created',
-        data: {
-          customerId: d.customerId,
-          walletId: d.walletId,
-          accountNumber: d.accountNumber,
-          accountName: d.accountName,
-          bankName: d.bankName,
-          bankCode: d.bankCode,
-          tier: d.tier,
-        },
-      });
-    }
+//     // Idempotency — if this exact transaction already succeeded, return success
+//     if (existingLog.exists && existingLog.data().status === 'success') {
+//       const d = existingLog.data();
+//       return res.status(200).json({
+//         success: true,
+//         message: 'Wallet already created',
+//         data: {
+//           customerId: d.customerId,
+//           walletId: d.walletId,
+//           accountNumber: d.accountNumber,
+//           accountName: d.accountName,
+//           bankName: d.bankName,
+//           bankCode: d.bankCode,
+//           tier: d.tier,
+//         },
+//       });
+//     }
 
-    if (!userDoc.exists) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ success: false, message: 'User not found' });
+//     }
 
-    const userData = userDoc.data();
+//     const userData = userDoc.data();
 
-    // ─────────────────────────────────────────────────────
-    // 3. PREVENT DUPLICATE
-    // ─────────────────────────────────────────────────────
-    if (userData?.xpress?.customerId) {
-      return res.status(400).json({
-        success: false,
-        code: 'ALREADY_HAS_WALLET',
-        message: 'User already have an Xpress wallet',
-        data: { customerId: userData.xpress.customerId },
-      });
-    }
+//     // ─────────────────────────────────────────────────────
+//     // 3. PREVENT DUPLICATE
+//     // ─────────────────────────────────────────────────────
+//     if (userData?.xpress?.customerId) {
+//       return res.status(400).json({
+//         success: false,
+//         code: 'ALREADY_HAS_WALLET',
+//         message: 'User already have an Xpress wallet',
+//         data: { customerId: userData.xpress.customerId },
+//       });
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 4. CREATE WALLET ON XPRESS
-    // ─────────────────────────────────────────────────────
-    let xpressResponse;
-    try {
-      xpressResponse = await axios.post(
-        `${process.env.XPRESS_BASE_URL}/wallet`,
-        {
-          tier: 'TIER_1',
-          bvn: cleanBvn,
-          firstName,
-          lastName,
-          dateOfBirth: formattedDob,
-          phoneNumber: cleanPhone,
-          email,
-          address,
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          timeout: 30000,
-        },
-      );
-    } catch (xpressError) {
-      console.error('XPRESS CREATE WALLET ERROR:', {
-        status: xpressError.response?.status,
-        message: xpressError.response?.data?.message,
-      });
-      return res.status(xpressError.response?.status || 400).json({
-        success: false,
-        message: xpressError.response?.data?.message || 'Failed to create Xpress wallet',
-      });
-    }
+//     // ─────────────────────────────────────────────────────
+//     // 4. CREATE WALLET ON XPRESS
+//     // ─────────────────────────────────────────────────────
+//     let xpressResponse;
+//     try {
+//       xpressResponse = await axios.post(
+//         `${process.env.XPRESS_BASE_URL}/wallet`,
+//         {
+//           tier: 'TIER_1',
+//           bvn: cleanBvn,
+//           firstName,
+//           lastName,
+//           dateOfBirth: formattedDob,
+//           phoneNumber: cleanPhone,
+//           email,
+//           address,
+//         },
+//         {
+//           headers: {
+//             Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+//             'Content-Type': 'application/json',
+//           },
+//           timeout: 30000,
+//         },
+//       );
+//     } catch (xpressError) {
+//       console.error('XPRESS CREATE WALLET ERROR:', {
+//         status: xpressError.response?.status,
+//         message: xpressError.response?.data?.message,
+//       });
+//       return res.status(xpressError.response?.status || 400).json({
+//         success: false,
+//         message: xpressError.response?.data?.message || 'Failed to create Xpress wallet',
+//       });
+//     }
 
-    const customer = xpressResponse.data?.customer;
-    const wallet = xpressResponse.data?.wallet;
+//     const customer = xpressResponse.data?.customer;
+//     const wallet = xpressResponse.data?.wallet;
 
-    if (!customer?.id || !wallet?.id || !wallet?.accountNumber) {
-      console.error('XPRESS create returned without customer/wallet/accountNumber');
-      return res.status(500).json({
-        success: false,
-        message: 'Xpress wallet created but account info missing',
-      });
-    }
+//     if (!customer?.id || !wallet?.id || !wallet?.accountNumber) {
+//       console.error('XPRESS create returned without customer/wallet/accountNumber');
+//       return res.status(500).json({
+//         success: false,
+//         message: 'Xpress wallet created but account info missing',
+//       });
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 5. PREPARE NEW WALLET/CARD DATA
-    // ─────────────────────────────────────────────────────
-    const newCardId = wallet.accountNumber; 
+//     // ─────────────────────────────────────────────────────
+//     // 5. PREPARE NEW WALLET/CARD DATA
+//     // ─────────────────────────────────────────────────────
+//     const newCardId = wallet.accountNumber; 
 
-    const newCardRef = userRef.collection('Cards').doc(newCardId);
-    const newGlobalCardRef = db.collection('Cards').doc(newCardId);
+//     const newCardRef = userRef.collection('Cards').doc(newCardId);
+//     const newGlobalCardRef = db.collection('Cards').doc(newCardId);
 
-    const timeStampDate = admin.firestore.FieldValue.serverTimestamp();
+//     const timeStampDate = admin.firestore.FieldValue.serverTimestamp();
 
-    // Build the exact xpress map you requested
-    const xpressReference = {
-      accountName: wallet.accountName || `${firstName} ${lastName}`,
-      accountNumber: wallet.accountNumber || '',
-      accountReference: wallet.accountReference || '',
-      availableBalance: wallet.availableBalance || 0,
-      bankCode: wallet.bankCode || '',
-      bankName: wallet.bankName || 'Xpresswallet',
-      bookedBalance: wallet.bookedBalance || 0,
-      createdAt: new Date().toISOString(), // String format as requested
-      currency: wallet.currency || 'NGN',
-      customerId: customer.id,
-      email: email,
-      firstName: firstName,
-      lastName: lastName,
-      lastSyncedAt: timeStampDate, // Firestore timestamp
-      status: wallet.status || 'ACTIVE',
-      updatedAt: new Date().toISOString(), // String format as requested
-      walletId: wallet.id
-    };
+//     // Build the exact xpress map you requested
+//     const xpressReference = {
+//       accountName: wallet.accountName || `${firstName} ${lastName}`,
+//       accountNumber: wallet.accountNumber || '',
+//       accountReference: wallet.accountReference || '',
+//       availableBalance: wallet.availableBalance || 0,
+//       bankCode: wallet.bankCode || '',
+//       bankName: wallet.bankName || 'Xpresswallet',
+//       bookedBalance: wallet.bookedBalance || 0,
+//       createdAt: new Date().toISOString(), // String format as requested
+//       currency: wallet.currency || 'NGN',
+//       customerId: customer.id,
+//       email: email,
+//       firstName: firstName,
+//       lastName: lastName,
+//       lastSyncedAt: timeStampDate, // Firestore timestamp
+//       status: wallet.status || 'ACTIVE',
+//       updatedAt: new Date().toISOString(), // String format as requested
+//       walletId: wallet.id
+//     };
 
-    // ─────────────────────────────────────────────────────
-    // 6. ATOMIC WRITES
-    // ─────────────────────────────────────────────────────
-    const batch = db.batch();
+//     // ─────────────────────────────────────────────────────
+//     // 6. ATOMIC WRITES
+//     // ─────────────────────────────────────────────────────
+//     const batch = db.batch();
 
-    // Exact structure for User-Scoped Card
-    const cardData = {
-      balance: wallet.availableBalance || 0,
-      businessType: "ticket", // Kept exactly as in your sample
-      cardName: {
-        firstname: firstName,
-        lastname: lastName
-      },
-      cardNumber: newCardId,
-      cardType: "wallet",
-      createdAt: timeStampDate,
-      fcm: fcmToken || userData.fcm || '',
-      firstname: firstName,
-      lastname: lastName,
-      num: 1,
-      phonenumber: userId,
-      updatedAt: timeStampDate,
-      xpress: xpressReference,
-      accountNumber: newCardId, // keeping for backward compatibility
-      nubanEnabled: true,
-    };
+//     // Exact structure for User-Scoped Card
+//     const cardData = {
+//       balance: wallet.availableBalance || 0,
+//       businessType: "ticket", // Kept exactly as in your sample
+//       cardName: {
+//         firstname: firstName,
+//         lastname: lastName
+//       },
+//       cardNumber: newCardId,
+//       cardType: "wallet",
+//       createdAt: timeStampDate,
+//       fcm: fcmToken || userData.fcm || '',
+//       firstname: firstName,
+//       lastname: lastName,
+//       num: 1,
+//       phonenumber: userId,
+//       updatedAt: timeStampDate,
+//       xpress: xpressReference,
+//       accountNumber: newCardId, // keeping for backward compatibility
+//       nubanEnabled: true,
+//     };
 
-    batch.set(newCardRef, cardData);
-    batch.set(newGlobalCardRef, cardData); // Global card gets the exact same data
+//     batch.set(newCardRef, cardData);
+//     batch.set(newGlobalCardRef, cardData); // Global card gets the exact same data
 
-    // Update Root User Doc with TIER_1 and Xpress details
-    batch.set(
-      userRef,
-      {
-        xpress: xpressReference,
-        nubanEnabled: true,
-        tier: 'TIER_1',
-        updatedAt: timeStampDate,
-      },
-      { merge: true },
-    );
+//     // Update Root User Doc with TIER_1 and Xpress details
+//     batch.set(
+//       userRef,
+//       {
+//         xpress: xpressReference,
+//         nubanEnabled: true,
+//         tier: 'TIER_1',
+//         updatedAt: timeStampDate,
+//       },
+//       { merge: true },
+//     );
 
-    // Transaction log — enables idempotency on retry
-    batch.set(createLogRef, {
-      type: 'WalletCreated',
-      provider: 'xpress',
-      status: 'success',
-      userId,
-      newCardId,
-      customerId: customer.id,
-      walletId: wallet.id,
-      accountNumber: wallet.accountNumber,
-      accountName: wallet.accountName,
-      bankName: wallet.bankName,
-      tier: 'TIER_1',
-      paymentMethod: 'xpress',
-      transactionNo,
-      date: timeStampDate,
-    });
+//     // Transaction log — enables idempotency on retry
+//     batch.set(createLogRef, {
+//       type: 'WalletCreated',
+//       provider: 'xpress',
+//       status: 'success',
+//       userId,
+//       newCardId,
+//       customerId: customer.id,
+//       walletId: wallet.id,
+//       accountNumber: wallet.accountNumber,
+//       accountName: wallet.accountName,
+//       bankName: wallet.bankName,
+//       tier: 'TIER_1',
+//       paymentMethod: 'xpress',
+//       transactionNo,
+//       date: timeStampDate,
+//     });
 
-    // Global log
-    batch.set(db.collection('AllTransaction').doc(transactionNo), {
-      type: 'WalletCreated',
-      provider: 'xpress',
-      userId,
-      newCardId,
-      customerId: customer.id,
-      walletId: wallet.id,
-      accountNumber: wallet.accountNumber,
-      tier: 'TIER_1',
-      status: 'success',
-      paymentMethod: 'xpress',
-      reference: transactionNo,
-      date: timeStampDate,
-    });
+//     // Global log
+//     batch.set(db.collection('AllTransaction').doc(transactionNo), {
+//       type: 'WalletCreated',
+//       provider: 'xpress',
+//       userId,
+//       newCardId,
+//       customerId: customer.id,
+//       walletId: wallet.id,
+//       accountNumber: wallet.accountNumber,
+//       tier: 'TIER_1',
+//       status: 'success',
+//       paymentMethod: 'xpress',
+//       reference: transactionNo,
+//       date: timeStampDate,
+//     });
 
-    await batch.commit();
+//     await batch.commit();
 
-    // ─────────────────────────────────────────────────────
-    // 7. RESPONSE
-    // ─────────────────────────────────────────────────────
-    return res.status(201).json({
-      success: true,
-      message: 'Wallet created successfully',
-      data: {
-        customerId: customer.id,
-        walletId: wallet.id,
-        accountNumber: wallet.accountNumber,
-        accountName: wallet.accountName,
-        bankName: wallet.bankName,
-        bankCode: wallet.bankCode,
-        accountReference: wallet.accountReference,
-        availableBalance: wallet.availableBalance || 0,
-        bookedBalance: wallet.bookedBalance || 0,
-        currency: wallet.currency || 'NGN',
-        status: wallet.status || 'ACTIVE',
-        tier: 'TIER_1',
-      },
-    });
+//     // ─────────────────────────────────────────────────────
+//     // 7. RESPONSE
+//     // ─────────────────────────────────────────────────────
+//     return res.status(201).json({
+//       success: true,
+//       message: 'Wallet created successfully',
+//       data: {
+//         customerId: customer.id,
+//         walletId: wallet.id,
+//         accountNumber: wallet.accountNumber,
+//         accountName: wallet.accountName,
+//         bankName: wallet.bankName,
+//         bankCode: wallet.bankCode,
+//         accountReference: wallet.accountReference,
+//         availableBalance: wallet.availableBalance || 0,
+//         bookedBalance: wallet.bookedBalance || 0,
+//         currency: wallet.currency || 'NGN',
+//         status: wallet.status || 'ACTIVE',
+//         tier: 'TIER_1',
+//       },
+//     });
 
-  } catch (error) {
-    console.error('CREATE WALLET ERROR:', {
-      message: error.message,
-      status: error.response?.status,
-      apiMessage: error.response?.data?.message,
-    });
-    return res.status(error.response?.status || 500).json({
-      success: false,
-      message: error.response?.data?.message || error.message || 'Unable to create wallet',
-    });
-  }
-});
+//   } catch (error) {
+//     console.error('CREATE WALLET ERROR:', {
+//       message: error.message,
+//       status: error.response?.status,
+//       apiMessage: error.response?.data?.message,
+//     });
+//     return res.status(error.response?.status || 500).json({
+//       success: false,
+//       message: error.response?.data?.message || error.message || 'Unable to create wallet',
+//     });
+//   }
+// });
+
+
 
 // app.post('/create-xpress-tier2-wallet', async (req, res) => {
 //   try {
