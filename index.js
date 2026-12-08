@@ -3147,19 +3147,20 @@ app.post('/api/register', async (req, res) => {
     }
     const idToken = authHeader.split(' ')[1];
 
-    // 2. Verify the token with Firebase (Proves they own the phone number)
+    // 2. Verify the token with Firebase
     const decodedToken = await admin.auth().verifyIdToken(idToken);
-    const verifiedPhoneNumber = decodedToken.phone_number; // e.g., +2349153525725
+    
+    // 🚨 FIX: Use uid as fallback since we set uid = phone number in custom token
+    const verifiedPhoneNumber = decodedToken.phone_number || decodedToken.uid; 
 
     if (!verifiedPhoneNumber) {
       return res.status(400).json({ success: false, message: 'No phone number in token' });
     }
 
-    // Note: We no longer need cardNo from req.body
     const { firstname, lastname, passcode, accountType, fcmToken, ticketNo } = req.body;
 
-    // 3. Basic Validation
-    if (!firstname || !lastname || !passcode || !ticketNo) {
+    // 3. Basic Validation (lastname is now optional for business accounts)
+    if (!firstname || !passcode || !ticketNo) {
       return res.status(400).json({ success: false, message: 'Missing required fields' });
     }
 
@@ -3179,7 +3180,7 @@ app.post('/api/register', async (req, res) => {
 
     // Save User Profile (Tier starts at 0 until Xpress Wallet is created)
     batch.set(userRef, {
-      lastname,
+      lastname: lastname || '', // 👈 Ensure it's not undefined
       firstname,
       phonenumber: verifiedPhoneNumber,
       passcode: hashedPasscode, 
@@ -3204,14 +3205,12 @@ app.post('/api/register', async (req, res) => {
       num: 'ticket',
       createdAt: timeStampDate,
       firstname,
-      lastname,
+      lastname: lastname || '',
       phonenumber: verifiedPhoneNumber,
       fcm: fcmToken,
       cardType: 'ticket',
       businessType: 'ticket'
     });
-
-    // ❌ Card creation removed from here. It will happen in /create-xpress-wallet.
 
     await batch.commit();
 
