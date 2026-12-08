@@ -2270,43 +2270,43 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
 
 app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
   try {
-    const { phone,name } = req.body;
+    const { phone, name } = req.body;
     
-    if (!phone ) {
+    if (!phone) {
       return res.status(400).json({ success: false, message: 'Phone number is required' });
     }
 
-    if (!name ) {
+    if (!name) {
       return res.status(400).json({ success: false, message: 'First name is required' });
     }
+    
     const formattedPhone = formatPhone(phone);
 
-    // 1. Fetch user details from Firestore to build the customer object
+    // 1. SECURITY CHECK: Prevent sending OTP to existing users
     const userSnap = await db.collection('users').doc(formattedPhone).get();
     if (userSnap.exists) {
-      return res.status(404).json({ success: false, message: 'User Already have an account login.' });
+      return res.status(400).json({ success: false, message: 'User already has an account. Please login.' });
     }
-    const userData = userSnap.data();
-    
-    // Fallbacks in case the user doesn't have a name or email saved
-    const customerName = name|| 'Transfr User';
-    // Ensure name is not longer than 10 characters (Flutterwave requirement)
-    const shortName = customerName.substring(0, 10); 
-    const customerEmail = userData.email || `${formattedPhone.replace('+', '')}@transfr.com`;
 
     // 2. Build the correct payload
-   const flwPayload = {
-  length: 6,
-  customer: {
-    name: shortName, // Max 10 characters
-    email: customerEmail,
-    phone: formattedPhone,
-  },
-  sender: 'Transfr',
-  send: true,        // Use boolean
-  medium: ['sms'],   // Use array
-  expiry: 5,
-};
+    // Since this is a new user, we don't have their email in the DB yet. 
+    // We use the fallback email.
+    const customerName = name || 'Transfr User';
+    const shortName = customerName.substring(0, 10); // Max 10 characters
+    const customerEmail = `${formattedPhone.replace('+', '')}@transfr.com`;
+
+    const flwPayload = {
+      length: 6,
+      customer: {
+        name: shortName,
+        email: customerEmail,
+        phone: formattedPhone,
+      },
+      sender: 'Transfr',
+      send: true,        // Use boolean
+      medium: ['sms'],   // Use array
+      expiry: 5,
+    };
 
     // 3. Send the request to Flutterwave
     const flwResponse = await axios.post(
@@ -2342,7 +2342,7 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
     console.error('Send OTP Error:', error.response?.data || error.message);
     return res.status(500).json({ 
       success: false, 
-      message: error.response?.data?.message 
+      message: error.response?.data?.message || 'Failed to send OTP via Flutterwave'
     });
   }
 });
