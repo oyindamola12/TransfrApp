@@ -2347,6 +2347,86 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
   }
 });
 
+app.post('/api/auth/send-flutterwave-otp-resetOTP', async (req, res) => {
+  try {
+    const { phone, name } = req.body;
+    
+    if (!phone) {
+      return res.status(400).json({ success: false, message: 'Phone number is required' });
+    }
+
+    if (!name) {
+      return res.status(400).json({ success: false, message: 'First name is required' });
+    }
+    
+    const formattedPhone = formatPhone(phone);
+
+    // 1. SECURITY CHECK: Prevent sending OTP to existing users
+    // const userSnap = await db.collection('users').doc(formattedPhone).get();
+    // if (userSnap.exists) {
+    //   return res.status(400).json({ success: false, message: 'User already has an account. Please login.' });
+    // }
+
+    // 2. Build the correct payload
+    // Since this is a new user, we don't have their email in the DB yet. 
+    // We use the fallback email.
+    const customerName = name || 'Transfr User';
+    const shortName = customerName.substring(0, 10); // Max 10 characters
+    const customerEmail = `${formattedPhone.replace('+', '')}@transfr.com`;
+
+    const flwPayload = {
+      length: 6,
+      customer: {
+        name: shortName,
+        email: customerEmail,
+        phone: formattedPhone,
+      },
+      sender: 'Transfr',
+      send: true,        // Use boolean
+      medium: ['sms'],   // Use array
+      expiry: 5,
+    };
+
+    // 3. Send the request to Flutterwave
+    const flwResponse = await axios.post(
+      'https://api.flutterwave.com/v3/otps',
+      flwPayload,
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    if (flwResponse.data.status !== 'success') {
+      throw new Error(flwResponse.data.message || 'Flutterwave failed to send OTP');
+    }
+
+    // Flutterwave returns an array of references, one for each medium.
+    // We need the one for 'sms'.
+    const smsReference = flwResponse.data.data.find(d => d.medium === 'sms')?.reference;
+
+    if (!smsReference) {
+      throw new Error('Flutterwave did not return an SMS reference');
+    }
+
+    return res.status(200).json({ 
+      success: true, 
+      reference: smsReference,
+      message: 'OTP sent successfully' 
+    });
+
+  } catch (error) {
+    console.error('Send OTP Error:', error.response?.data || error.message);
+    return res.status(500).json({ 
+      success: false, 
+      message: error.response?.data?.message || 'Failed to send OTP via Flutterwave'
+    });
+  }
+});
+
+
 // app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
 //   try {
 //     const { phone, otp, reference } = req.body;
