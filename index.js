@@ -2270,12 +2270,15 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
 
 app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
   try {
-    const { phone } = req.body;
+    const { phone,name } = req.body;
     
-    if (!phone) {
+    if (!phone ) {
       return res.status(400).json({ success: false, message: 'Phone number is required' });
     }
 
+    if (!name ) {
+      return res.status(400).json({ success: false, message: 'First name is required' });
+    }
     const formattedPhone = formatPhone(phone);
 
     // 1. Fetch user details from Firestore to build the customer object
@@ -2286,7 +2289,7 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
     const userData = userSnap.data();
     
     // Fallbacks in case the user doesn't have a name or email saved
-    const customerName = userData.firstname || 'Transfr User';
+    const customerName = name|| 'Transfr User';
     // Ensure name is not longer than 10 characters (Flutterwave requirement)
     const shortName = customerName.substring(0, 10); 
     const customerEmail = userData.email || `${formattedPhone.replace('+', '')}@transfr.com`;
