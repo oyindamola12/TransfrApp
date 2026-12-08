@@ -2205,7 +2205,83 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
     // 1. Fetch user details from Firestore to build the customer object
     const userSnap = await db.collection('users').doc(formattedPhone).get();
     if (!userSnap.exists) {
-      return res.status(404).json({ success: false, message: 'User not found' });
+      return res.status(404).json({ success: false, message: 'User does not have an account sign up.' });
+    }
+    const userData = userSnap.data();
+    
+    // Fallbacks in case the user doesn't have a name or email saved
+    const customerName = userData.firstname || 'Transfr User';
+    // Ensure name is not longer than 10 characters (Flutterwave requirement)
+    const shortName = customerName.substring(0, 10); 
+    const customerEmail = userData.email || `${formattedPhone.replace('+', '')}@transfr.com`;
+
+    // 2. Build the correct payload
+   const flwPayload = {
+  length: 6,
+  customer: {
+    name: shortName, // Max 10 characters
+    email: customerEmail,
+    phone: formattedPhone,
+  },
+  sender: 'Transfr',
+  send: true,        // Use boolean
+  medium: ['sms'],   // Use array
+  expiry: 5,
+};
+
+    // 3. Send the request to Flutterwave
+    const flwResponse = await axios.post(
+      'https://api.flutterwave.com/v3/otps',
+      flwPayload,
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.FLW_SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    if (flwResponse.data.status !== 'success') {
+      throw new Error(flwResponse.data.message || 'Flutterwave failed to send OTP');
+    }
+
+    // Flutterwave returns an array of references, one for each medium.
+    // We need the one for 'sms'.
+    const smsReference = flwResponse.data.data.find(d => d.medium === 'sms')?.reference;
+
+    if (!smsReference) {
+      throw new Error('Flutterwave did not return an SMS reference');
+    }
+
+    return res.status(200).json({ 
+      success: true, 
+      reference: smsReference,
+      message: 'OTP sent successfully' 
+    });
+
+  } catch (error) {
+    console.error('Send OTP Error:', error.response?.data || error.message);
+    return res.status(500).json({ 
+      success: false, 
+      message: error.response?.data?.message || 'Failed to send OTP via Flutterwave' 
+    });
+  }
+});
+
+app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
+  try {
+    const { phone } = req.body;
+    
+    if (!phone) {
+      return res.status(400).json({ success: false, message: 'Phone number is required' });
+    }
+
+    const formattedPhone = formatPhone(phone);
+
+    // 1. Fetch user details from Firestore to build the customer object
+    const userSnap = await db.collection('users').doc(formattedPhone).get();
+    if (userSnap.exists) {
+      return res.status(404).json({ success: false, message: 'User Already have an account login.' });
     }
     const userData = userSnap.data();
     
