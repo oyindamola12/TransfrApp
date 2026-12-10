@@ -4671,10 +4671,11 @@ app.post('/register-merchant', async (req, res) => {
       mappedType = 'ticket';
     }
 
+
     const timestamp = admin.firestore.FieldValue.serverTimestamp();
 
     // ─────────────────────────────────────────────────────
-    // 6. WRITE (batch — all-or-nothing across the 3 docs)
+    // 6. WRITE (batch — all-or-nothing across the 3 docs
     // ─────────────────────────────────────────────────────
     const batch = admin.firestore().batch();
 
