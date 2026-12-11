@@ -3749,7 +3749,8 @@ app.post('/api/register', async (req, res) => {
       tier: 0, 
       nuban: false,
       completeRegistration: false,
-      merchantActivation:false
+      merchantActivation:false,
+      transferPasscode:null
     });
 
     const ticketRef = userRef.collection('tickets').doc(ticketNo);
@@ -10466,22 +10467,22 @@ app.post('/create-xpress-wallet', async (req, res) => {
       { merge: true },
     );
 
-    batch.set(createLogRef, {
-      type: 'WalletCreated',
-      provider: 'xpress',
-      status: 'success',
-      userId,
-      newCardId,
-      customerId: customer.id,
-      walletId: wallet.id,
-      accountNumber: wallet.accountNumber,
-      accountName: wallet.accountName,
-      bankName: wallet.bankName,
-      tier: 'TIER_1',
-      paymentMethod: 'xpress',
-      transactionNo,
-      date: timeStampDate,
-    });
+    // batch.set(createLogRef, {
+    //   type: 'WalletCreated',
+    //   provider: 'xpress',
+    //   status: 'success',
+    //   userId,
+    //   newCardId,
+    //   customerId: customer.id,
+    //   walletId: wallet.id,
+    //   accountNumber: wallet.accountNumber,
+    //   accountName: wallet.accountName,
+    //   bankName: wallet.bankName,
+    //   tier: 'TIER_1', 
+    //   paymentMethod: 'xpress',
+    //   transactionNo,
+    //   date: timeStampDate,
+    // });
 
     batch.set(db.collection('AllTransaction').doc(transactionNo), {
       type: 'WalletCreated',
