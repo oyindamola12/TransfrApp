@@ -2225,7 +2225,7 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   },
   sender: 'Transfr',
   send: true,        // Use boolean
-  medium: "[ sms, whatsapp ]",   // Use array
+  medium: [ 'sms', 'whatsapp' ],   // Use array
   expiry: 5,
 };
 
