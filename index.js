@@ -28299,8 +28299,8 @@ const crypto = require('crypto');
 const CryptoJS = require('crypto-js');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-const router = express.Router();
 require('dotenv').config();
+
 const app = express();
 
 const TRANSFER_SECRET = process.env.TRANSFER_JWT_SECRET;
@@ -28308,13 +28308,7 @@ if (!TRANSFER_SECRET || TRANSFER_SECRET.length < 32) {
   throw new Error('TRANSFER_JWT_SECRET must be ≥32 chars');
 }
 
-const Flutterwave = require('flutterwave-node-v3');
-
 const PORT = process.env.PORT || 3000;
-const flw = new Flutterwave(
-  process.env.FLW_PUBLIC_KEY,
-  process.env.FLW_SECRET_KEY,
-);
 
 const ALLOWED_CARDTYPES = new Set(['voucher', 'health', 'ticket']);
 
@@ -28323,10 +28317,6 @@ const ALLOWED_CARDTYPES = new Set(['voucher', 'health', 'ticket']);
 // ─────────────────────────────────────────────────────
 const SUPPORTED_COUNTRIES = ['NG', 'GB'];
 
-/**
- * Detect country ISO code from an E.164 phone number (or dial-prefixed).
- * Defaults to Nigeria when the prefix is unrecognised.
- */
 const detectCountryFromPhone = (phone) => {
   const raw = (phone || '').trim().replace(/[\s-]/g, '');
   if (raw.startsWith('+44') || raw.startsWith('44')) return 'GB';
@@ -28334,23 +28324,13 @@ const detectCountryFromPhone = (phone) => {
   return 'NG';
 };
 
-/**
- * Format a phone into E.164.
- * @param {string} input
- * @param {string|null} countryCode - optional ISO hint ('NG' or 'GB')
- */
 const formatPhone = (input, countryCode = null) => {
   const raw = (input || '').trim().replace(/[\s-]/g, '');
   if (!raw) return '';
-
-  // Already E.164
   if (raw.startsWith('+')) return raw;
-
-  // Explicit dial prefix without "+"
   if (raw.startsWith('234')) return `+${raw}`;
   if (raw.startsWith('44')) return `+${raw}`;
 
-  // Explicit country hint
   if (countryCode === 'GB' || countryCode === 'UK') {
     if (raw.startsWith('0')) return `+44${raw.slice(1)}`;
     return `+44${raw}`;
@@ -28360,7 +28340,6 @@ const formatPhone = (input, countryCode = null) => {
     return `+234${raw}`;
   }
 
-  // Default: Nigeria (primary market)
   if (raw.startsWith('0')) return `+234${raw.slice(1)}`;
   return `+234${raw}`;
 };
@@ -28385,18 +28364,12 @@ const uploadImage = async (base64String, filename) => {
   return url;
 };
 
-const corsOptions = {
-  origin: '*',
-};
-
-app.use(cors(corsOptions));
-
+app.use(cors({ origin: '*' }));
 app.use(bodyParser.json({ limit: '15mb' }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '15mb' }));
 
 // ================= Firebase Admin =====================
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
   storageBucket: process.env.FIREBASE_STORAGE_BUCKET,
@@ -28518,7 +28491,9 @@ app.get('/xpress/resolve-account', async (req, res) => {
   }
 });
 
+// ─────────────────────────────────────────────────────
 // Rate limit helpers
+// ─────────────────────────────────────────────────────
 function checkRateLimit(phone) {
   const now = Date.now();
   const rec = loginAttempts.get(phone);
@@ -28569,7 +28544,7 @@ const verifyToken = async (req, res, next) => {
   }
 };
 
-// ── DELETE TRANSFR BENEFICIARY BY CARD NUMBER ──
+// ── DELETE TRANSFR BENEFICIARY ──
 app.delete('/api/beneficiaries/transfr/card/:cardNumber', verifyToken, async (req, res) => {
   const { cardNumber } = req.params;
   const phoneNumber = req.user.phone_number || req.user.uid;
@@ -28601,7 +28576,7 @@ app.delete('/api/beneficiaries/transfr/card/:cardNumber', verifyToken, async (re
   }
 });
 
-// ── DELETE BANK BENEFICIARY BY ACCOUNT NUMBER ──
+// ── DELETE BANK BENEFICIARY ──
 app.delete('/api/beneficiaries/bank/:accountNumber', verifyToken, async (req, res) => {
   const { accountNumber } = req.params;
   const phoneNumber = req.user.phone_number || req.user.uid;
@@ -28668,7 +28643,6 @@ app.post('/api/auth/verify-login-passcode', async (req, res) => {
     }
 
     const isValid = await bcrypt.compare(passcode, storedPasscode);
-
     if (!isValid) {
       return res.status(401).json({
         success: false,
@@ -28685,7 +28659,7 @@ app.post('/api/auth/verify-login-passcode', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────
-// SEND FLUTTERWAVE OTP (login)
+// SEND OTP (login)
 // ─────────────────────────────────────────────────────
 app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   try {
@@ -28756,7 +28730,7 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────
-// SEND FLUTTERWAVE OTP (signup)
+// SEND OTP (signup)
 // ─────────────────────────────────────────────────────
 app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
   try {
@@ -28828,7 +28802,7 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────
-// SEND FLUTTERWAVE OTP (resend)
+// SEND OTP (resend)
 // ─────────────────────────────────────────────────────
 app.post('/api/auth/send-flutterwave-otp-resetOTP', async (req, res) => {
   try {
@@ -28892,7 +28866,7 @@ app.post('/api/auth/send-flutterwave-otp-resetOTP', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────
-// VERIFY FLUTTERWAVE OTP (issue custom token)
+// VERIFY OTP → Firebase custom token
 // ─────────────────────────────────────────────────────
 app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
   try {
@@ -28933,9 +28907,7 @@ app.post('/api/auth/verify-flutterwave-otp', async (req, res) => {
       }
     }
 
-    await admin.auth().setCustomUserClaims(uid, {
-      phone_number: formattedPhone,
-    });
+    await admin.auth().setCustomUserClaims(uid, { phone_number: formattedPhone });
 
     const customToken = await admin.auth().createCustomToken(uid, {
       phone_number: formattedPhone,
@@ -29082,15 +29054,8 @@ app.post('/bank-withdrawal', async (req, res) => {
   }
 
   let {
-    cardId,
-    cardType,
-    amount,
-    bankCode,
-    accountNumber,
-    accountName,
-    pin,
-    narration,
-    transactionNo,
+    cardId, cardType, amount, bankCode, accountNumber, accountName,
+    pin, narration, transactionNo,
   } = req.body;
 
   amount = Number(amount);
@@ -29129,13 +29094,8 @@ app.post('/bank-withdrawal', async (req, res) => {
     }
 
     const [userDoc, cardDoc] = await Promise.all([userRef.get(), cardRef.get()]);
-
-    if (!userDoc.exists) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
-    if (!cardDoc.exists) {
-      return res.status(404).json({ success: false, message: 'Wallet not found' });
-    }
+    if (!userDoc.exists) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!cardDoc.exists) return res.status(404).json({ success: false, message: 'Wallet not found' });
 
     const userData = userDoc.data();
     const cardData = cardDoc.data();
@@ -29250,16 +29210,8 @@ app.post('/bank-withdrawal', async (req, res) => {
       console.error('XPRESS BANK TRANSFER ERROR:', xpressError.response?.data || xpressError.message);
 
       await withdrawalRef.set({
-        userId,
-        cardId,
-        cardType,
-        provider: 'xpress',
-        xpressCustomerId,
-        amount,
-        bankCode,
-        sortCode: bankCode,
-        accountNumber,
-        accountName,
+        userId, cardId, cardType, provider: 'xpress', xpressCustomerId, amount,
+        bankCode, sortCode: bankCode, accountNumber, accountName,
         narration: narration || 'Bank withdrawal',
         status: 'failed',
         failureReason: xpressError.response?.data || xpressError.message,
@@ -29308,43 +29260,20 @@ app.post('/bank-withdrawal', async (req, res) => {
     );
 
     batch.set(withdrawalRef, {
-      userId,
-      cardId,
-      cardType,
-      provider: 'xpress',
-      xpressCustomerId,
-      xpressReference,
-      amount,
-      balanceBefore: oldBalance,
-      balanceAfter: newXpressBalance,
-      bankCode,
-      sortCode: bankCode,
-      accountNumber,
-      accountName,
-      narration: narration || 'Bank withdrawal',
-      status: 'success',
-      xpressData: transferData,
-      reference,
+      userId, cardId, cardType, provider: 'xpress', xpressCustomerId, xpressReference,
+      amount, balanceBefore: oldBalance, balanceAfter: newXpressBalance,
+      bankCode, sortCode: bankCode, accountNumber, accountName,
+      narration: narration || 'Bank withdrawal', status: 'success',
+      xpressData: transferData, reference,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       completedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
 
     batch.set(userRef.collection('withdrawal').doc(reference), {
-      userId,
-      cardId,
-      cardType,
-      provider: 'xpress',
-      xpressCustomerId,
-      xpressReference,
-      amount,
-      balanceBefore: oldBalance,
-      balanceAfter: newXpressBalance,
-      bankCode,
-      sortCode: bankCode,
-      accountNumber,
-      accountName,
-      narration: narration || 'Bank withdrawal',
-      status: 'success',
+      userId, cardId, cardType, provider: 'xpress', xpressCustomerId, xpressReference,
+      amount, balanceBefore: oldBalance, balanceAfter: newXpressBalance,
+      bankCode, sortCode: bankCode, accountNumber, accountName,
+      narration: narration || 'Bank withdrawal', status: 'success',
       reference,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       completedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -29373,38 +29302,18 @@ app.post('/bank-withdrawal', async (req, res) => {
     });
 
     batch.set(db.collection('AllTransaction').doc(reference), {
-      userId,
-      cardId,
-      cardType,
-      provider: 'xpress',
-      category: 'CUSTOMER_BANK_TRANSFER',
-      type: 'Withdrawal',
-      amount,
-      bankCode,
-      accountNumber,
-      accountName,
-      reference,
-      xpressReference,
-      status: 'success',
-      xpressData: transferData,
+      userId, cardId, cardType, provider: 'xpress',
+      category: 'CUSTOMER_BANK_TRANSFER', type: 'Withdrawal', amount,
+      bankCode, accountNumber, accountName, reference, xpressReference,
+      status: 'success', xpressData: transferData,
       date: admin.firestore.FieldValue.serverTimestamp(),
     });
 
     batch.set(db.collection('TransfrLedger').doc(reference), {
-      reference,
-      type: 'xpress_wallet_to_bank',
-      amount,
-      userId,
-      cardId,
-      xpressCustomerId,
-      xpressReference,
-      source: 'xpress_wallet',
-      destination: 'bank_account',
-      bankCode,
-      accountNumber,
-      accountName,
-      balanceBefore: oldBalance,
-      balanceAfter: newXpressBalance,
+      reference, type: 'xpress_wallet_to_bank', amount, userId, cardId,
+      xpressCustomerId, xpressReference, source: 'xpress_wallet',
+      destination: 'bank_account', bankCode, accountNumber, accountName,
+      balanceBefore: oldBalance, balanceAfter: newXpressBalance,
       status: 'success',
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -29413,10 +29322,11 @@ app.post('/bank-withdrawal', async (req, res) => {
 
     await batch.commit();
 
+    // 👈 FIX: was `messaging.send(...)` — messaging was never imported
     const fcmToken = userData?.fcm;
     if (fcmToken) {
       try {
-        await messaging.send({
+        await admin.messaging().send({
           token: fcmToken,
           notification: {
             title: 'Withdrawal Successful 💸',
@@ -29433,14 +29343,8 @@ app.post('/bank-withdrawal', async (req, res) => {
       success: true,
       message: 'Bank transfer initiated successfully',
       data: {
-        reference,
-        xpressReference,
-        amount,
-        accountNumber,
-        accountName,
-        bankCode,
-        status: 'success',
-        newBalance: newXpressBalance,
+        reference, xpressReference, amount, accountNumber, accountName,
+        bankCode, status: 'success', newBalance: newXpressBalance,
         xpress: transferData,
       },
     });
@@ -29454,7 +29358,7 @@ app.post('/bank-withdrawal', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────
-// REGISTER (with country support)
+// REGISTER
 // ─────────────────────────────────────────────────────
 app.post('/api/register', async (req, res) => {
   try {
@@ -29466,29 +29370,20 @@ app.post('/api/register', async (req, res) => {
 
     const decodedToken = await admin.auth().verifyIdToken(idToken);
     const verifiedPhoneNumber = decodedToken.phone_number || decodedToken.uid;
-
     if (!verifiedPhoneNumber) {
       return res.status(400).json({ success: false, message: 'No phone number in token' });
     }
 
     const {
-      firstname,
-      lastname,
-      ownerfirstname,
-      ownerlastname,
-      businessname,
-      passcode,
-      accountType,
-      fcmToken,
-      ticketNo,
-      countryCode: bodyCountryCode,
+      firstname, lastname, ownerfirstname, ownerlastname, businessname,
+      passcode, accountType, fcmToken, ticketNo, countryCode: bodyCountryCode,
     } = req.body;
 
     if (!firstname || !passcode || !ticketNo) {
       return res.status(400).json({ success: false, message: 'Missing required fields' });
     }
 
-    // Determine and validate country
+    // Country detection + validation
     const detectedCountry =
       (bodyCountryCode && String(bodyCountryCode).toUpperCase()) ||
       detectCountryFromPhone(verifiedPhoneNumber);
@@ -29503,7 +29398,6 @@ app.post('/api/register', async (req, res) => {
 
     const userRef = db.collection('users').doc(verifiedPhoneNumber);
     const userDoc = await userRef.get();
-
     if (userDoc.exists) {
       return res.status(400).json({ success: false, message: 'User already exists. Please log in instead.' });
     }
@@ -29529,7 +29423,7 @@ app.post('/api/register', async (req, res) => {
       notification: false,
       inappnotification: false,
       receivedGiveaway: false,
-      accountType: accountType,
+      accountType,
       tier: 0,
       nuban: false,
       completeRegistration: false,
@@ -29579,9 +29473,7 @@ app.post('/api/giveaway/claim', async (req, res) => {
     }
 
     const userPhone = decoded.phone_number || decoded.uid;
-
     if (!userPhone) {
-      console.log('Decoded token missing uid:', decoded);
       return res.status(400).json({ success: false, message: 'No phone number in token' });
     }
 
@@ -29601,12 +29493,10 @@ app.post('/api/giveaway/claim', async (req, res) => {
 
     for (const remDoc of remainingSnap.docs) {
       const rem = { id: remDoc.id, ...remDoc.data() };
-
       if (!rem.typesOfgiveaway || !rem.amount || rem.amount <= 0) {
         skipped.push({ batchId: rem.id, reason: 'invalid_batch' });
         continue;
       }
-
       const result = await processGiveawayClaim(userPhone, rem);
       if (result.claimed) {
         claimed.push(result.details);
@@ -29616,12 +29506,8 @@ app.post('/api/giveaway/claim', async (req, res) => {
     }
 
     return res.json({
-      success: true,
-      claimed,
-      skipped,
-      message: claimed.length
-        ? `Claimed ${claimed.length} giveaway(s)`
-        : 'No eligible giveaways',
+      success: true, claimed, skipped,
+      message: claimed.length ? `Claimed ${claimed.length} giveaway(s)` : 'No eligible giveaways',
     });
   } catch (error) {
     console.error('Giveaway claim error:', error);
@@ -29631,26 +29517,16 @@ app.post('/api/giveaway/claim', async (req, res) => {
 
 async function processGiveawayClaim(userPhone, rem) {
   const isHealth =
-    rem.typesOfgiveaway === 'health' ||
-    rem.typesOfgiveaway === 'health voucher';
-
+    rem.typesOfgiveaway === 'health' || rem.typesOfgiveaway === 'health voucher';
   const collectionName = isHealth ? 'health' : 'voucher';
 
-  const queryBuilder = db
-    .collection('users').doc(userPhone)
-    .collection(collectionName);
+  const queryBuilder = db.collection('users').doc(userPhone).collection(collectionName);
 
   const voucherQuery = isHealth
-    ? await queryBuilder
-        .where('typesOfgiveaway', 'in', ['health', 'health voucher'])
-        .limit(1).get()
-    : await queryBuilder
-        .where('typesOfgiveaway', '==', rem.typesOfgiveaway)
-        .limit(1).get();
+    ? await queryBuilder.where('typesOfgiveaway', 'in', ['health', 'health voucher']).limit(1).get()
+    : await queryBuilder.where('typesOfgiveaway', '==', rem.typesOfgiveaway).limit(1).get();
 
-  if (voucherQuery.empty) {
-    return { claimed: false, reason: 'no_voucher_of_type' };
-  }
+  if (voucherQuery.empty) return { claimed: false, reason: 'no_voucher_of_type' };
 
   const voucherId = voucherQuery.docs[0].id;
   const voucherData = voucherQuery.docs[0].data();
@@ -29664,16 +29540,11 @@ async function processGiveawayClaim(userPhone, rem) {
     const giveawayDocRef = db.collection('gottenGiveaway').doc('allUsers');
     const userRef = db.collection('users').doc(userPhone);
 
-    const userVoucherRef = db
-      .collection('users').doc(userPhone)
-      .collection(collectionName).doc(voucherId);
+    const userVoucherRef = db.collection('users').doc(userPhone).collection(collectionName).doc(voucherId);
     const globalVoucherRef = db.collection(collectionName).doc(voucherId);
 
     const [remSnap, giveawaySnap, userVoucherSnap, globalVoucherSnap] = await Promise.all([
-      tx.get(remRef),
-      tx.get(giveawayDocRef),
-      tx.get(userVoucherRef),
-      tx.get(globalVoucherRef),
+      tx.get(remRef), tx.get(giveawayDocRef), tx.get(userVoucherRef), tx.get(globalVoucherRef),
     ]);
 
     if (!remSnap.exists) return { claimed: false, reason: 'batch_gone' };
@@ -29685,9 +29556,7 @@ async function processGiveawayClaim(userPhone, rem) {
 
     const gottenUsers = giveawaySnap.exists ? (giveawaySnap.data().users || []) : [];
     const alreadyGotten = gottenUsers.some(u => {
-      if (!freshRem.code || freshRem.code.trim() === '') {
-        return u.phonenumber === userPhone;
-      }
+      if (!freshRem.code || freshRem.code.trim() === '') return u.phonenumber === userPhone;
       return u.phonenumber === userPhone && u.code === freshRem.code;
     });
     if (alreadyGotten) return { claimed: false, reason: 'already_claimed' };
@@ -29732,9 +29601,7 @@ async function processGiveawayClaim(userPhone, rem) {
 
     const businessType = isHealth
       ? 'health'
-      : freshRem.typesOfgiveaway === 'shopping voucher'
-        ? 'store'
-        : 'restaurant';
+      : freshRem.typesOfgiveaway === 'shopping voucher' ? 'store' : 'restaurant';
 
     const txnRef = userRef.collection('Transactions').doc();
     tx.set(txnRef, {
@@ -29750,23 +29617,13 @@ async function processGiveawayClaim(userPhone, rem) {
 
     tx.set(
       giveawayDocRef,
-      {
-        users: admin.firestore.FieldValue.arrayUnion({
-          phonenumber: userPhone,
-          code: freshRem.code || null,
-        }),
-      },
+      { users: admin.firestore.FieldValue.arrayUnion({ phonenumber: userPhone, code: freshRem.code || null }) },
       { merge: true },
     );
 
     return {
       claimed: true,
-      details: {
-        batchId: rem.id,
-        typesOfgiveaway: freshRem.typesOfgiveaway,
-        amount: amountToGive,
-        newBalance,
-      },
+      details: { batchId: rem.id, typesOfgiveaway: freshRem.typesOfgiveaway, amount: amountToGive, newBalance },
     };
   });
 }
@@ -29800,7 +29657,7 @@ function matchesCriteria(voucher, rem) {
 }
 
 // ─────────────────────────────────────────────────────
-// SET TRANSFER PIN
+// TRANSFER PIN
 // ─────────────────────────────────────────────────────
 app.post('/api/auth/set-transfer-pin', async (req, res) => {
   try {
@@ -29813,7 +29670,6 @@ app.post('/api/auth/set-transfer-pin', async (req, res) => {
     if (!phone) return res.status(400).json({ success: false, message: 'No phone in token' });
 
     const { pin, pin2 } = req.body;
-
     if (!pin || typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) {
       return res.status(400).json({ success: false, code: 'INVALID_PIN', message: 'PIN must be 4–6 digits' });
     }
@@ -29825,8 +29681,7 @@ app.post('/api/auth/set-transfer-pin', async (req, res) => {
     const userSnap = await userRef.get();
     if (!userSnap.exists) return res.status(404).json({ success: false, message: 'User not found' });
 
-    const existing = userSnap.data().transferPasscode;
-    if (existing) {
+    if (userSnap.data().transferPasscode) {
       return res.status(409).json({ success: false, code: 'PIN_ALREADY_SET', message: 'PIN already set' });
     }
 
@@ -29847,9 +29702,6 @@ app.post('/api/auth/set-transfer-pin', async (req, res) => {
   }
 });
 
-// ─────────────────────────────────────────────────────
-// VERIFY TRANSFER PIN
-// ─────────────────────────────────────────────────────
 app.post('/api/auth/verify-transfer-pin', async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
@@ -29882,15 +29734,11 @@ app.post('/api/auth/verify-transfer-pin', async (req, res) => {
       ok = pin === stored;
       needsMigration = ok;
     }
-
-    if (!ok) {
-      return res.status(401).json({ success: false, code: 'INVALID_PIN', message: 'Invalid PIN' });
-    }
+    if (!ok) return res.status(401).json({ success: false, code: 'INVALID_PIN', message: 'Invalid PIN' });
 
     if (needsMigration) {
       const hashed = await bcrypt.hash(pin, 10);
       await userRef.update({ transferPasscode: hashed });
-      console.log(`Migrated plaintext PIN to bcrypt for ${phone}`);
     }
 
     const transferToken = jwt.sign(
@@ -29908,7 +29756,7 @@ app.post('/api/auth/verify-transfer-pin', async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────
-// UPDATE USER LANGUAGE
+// USER LANGUAGE
 // ─────────────────────────────────────────────────────
 app.post('/api/user/language', async (req, res) => {
   try {
@@ -29950,12 +29798,9 @@ app.post('/api/transfer/pending', async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid or expired token' });
     }
     const senderPhone = decoded.phone_number || decoded.uid;
-    if (!senderPhone) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
+    if (!senderPhone) return res.status(400).json({ success: false, message: 'No phone in token' });
 
     const { cardId, amount, qrPayload } = req.body;
-
     if (!cardId || !amount || !qrPayload) {
       return res.status(400).json({ success: false, message: 'Missing required fields' });
     }
@@ -29979,27 +29824,15 @@ app.post('/api/transfer/pending', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Cannot send to yourself' });
     }
 
-    const transactionNo =
-      req.headers['idempotency-key'] ||
-      req.body.transactionNo;
+    const transactionNo = req.headers['idempotency-key'] || req.body.transactionNo;
     if (!transactionNo) {
-      return res.status(400).json({
-        success: false,
-        message: 'idempotency-key header (or transactionNo) required',
-      });
+      return res.status(400).json({ success: false, message: 'idempotency-key header (or transactionNo) required' });
     }
 
-    const signatoriesSnap = await db
-      .collection('users').doc(senderPhone)
-      .collection('signatories').get();
+    const signatoriesSnap = await db.collection('users').doc(senderPhone).collection('signatories').get();
     const signatories = signatoriesSnap.docs.map(d => d.data());
-
     if (signatories.length === 0) {
-      return res.status(400).json({
-        success: false,
-        code: 'NO_SIGNATORIES',
-        message: 'No signatories configured',
-      });
+      return res.status(400).json({ success: false, code: 'NO_SIGNATORIES', message: 'No signatories configured' });
     }
 
     const userRef = db.collection('users').doc(senderPhone);
@@ -30007,32 +29840,18 @@ app.post('/api/transfer/pending', async (req, res) => {
     const senderPendingRef = userRef.collection('pendingTransactions').doc(transactionNo);
 
     await db.runTransaction(async (tx) => {
-      const receiverCardRef = db
-        .collection('users').doc(receiverPhone).collection('Cards').doc(receiverCardNumber);
-
+      const receiverCardRef = db.collection('users').doc(receiverPhone).collection('Cards').doc(receiverCardNumber);
       const [senderCardSnap, receiverCardSnap, senderUserSnap, existingTx] = await Promise.all([
-        tx.get(senderCardRef),
-        tx.get(receiverCardRef),
-        tx.get(userRef),
-        tx.get(senderPendingRef),
+        tx.get(senderCardRef), tx.get(receiverCardRef), tx.get(userRef), tx.get(senderPendingRef),
       ]);
 
-      if (!senderCardSnap.exists) {
-        throw Object.assign(new Error('Sender card not found'), { code: 'CARD_NOT_FOUND' });
-      }
-      if (!receiverCardSnap.exists) {
-        throw Object.assign(new Error('Receiver card not found'), { code: 'RECEIVER_NOT_FOUND' });
-      }
-      if (existingTx.exists) {
-        throw Object.assign(new Error('Duplicate transaction'), { code: 'DUPLICATE' });
-      }
+      if (!senderCardSnap.exists) throw Object.assign(new Error('Sender card not found'), { code: 'CARD_NOT_FOUND' });
+      if (!receiverCardSnap.exists) throw Object.assign(new Error('Receiver card not found'), { code: 'RECEIVER_NOT_FOUND' });
+      if (existingTx.exists) throw Object.assign(new Error('Duplicate transaction'), { code: 'DUPLICATE' });
 
       const senderBalance = Number(senderCardSnap.data().balance || 0);
       if (senderBalance < sendAmount) {
-        throw Object.assign(new Error('Insufficient balance'), {
-          code: 'INSUFFICIENT',
-          available: senderBalance,
-        });
+        throw Object.assign(new Error('Insufficient balance'), { code: 'INSUFFICIENT', available: senderBalance });
       }
 
       const newSenderBalance = senderBalance - sendAmount;
@@ -30062,22 +29881,11 @@ app.post('/api/transfer/pending', async (req, res) => {
 
       for (const sig of signatories) {
         const sigPhone = sig.phonenumber;
-        const sigPendingRef = db
-          .collection('users').doc(sigPhone)
-          .collection('pendingTransactions').doc(transactionNo);
+        const sigPendingRef = db.collection('users').doc(sigPhone).collection('pendingTransactions').doc(transactionNo);
 
         tx.set(sigPendingRef, {
-          sender: {
-            firstname: senderName.firstname,
-            lastname: senderName.lastname,
-            transactionNo,
-            senderId: senderPhone,
-          },
-          receiver: {
-            phonenumber: receiverPhone,
-            firstname: receiverName.firstname,
-            lastname: receiverName.lastname,
-          },
+          sender: { firstname: senderName.firstname, lastname: senderName.lastname, transactionNo, senderId: senderPhone },
+          receiver: { phonenumber: receiverPhone, firstname: receiverName.firstname, lastname: receiverName.lastname },
           amount: sendAmount,
           cardNumber: cardId,
           status: 'pending',
@@ -30109,8 +29917,7 @@ app.post('/api/transfer/pending', async (req, res) => {
 
       tx.update(userRef, { notification: true });
 
-      const allTxnRef = db.collection('AllTransaction').doc();
-      tx.set(allTxnRef, {
+      tx.set(db.collection('AllTransaction').doc(), {
         amount: sendAmount,
         date: admin.firestore.FieldValue.serverTimestamp(),
         cardType: 'wallet',
@@ -30146,8 +29953,7 @@ async function migrateHealthTypes() {
   const batchSize = 500;
   let total = 0;
 
-  const globalSnap = await db.collection('health')
-    .where('typesOfgiveaway', '==', 'health').get();
+  const globalSnap = await db.collection('health').where('typesOfgiveaway', '==', 'health').get();
   for (let i = 0; i < globalSnap.docs.length; i += batchSize) {
     const batch = db.batch();
     globalSnap.docs.slice(i, i + batchSize).forEach(d =>
@@ -30158,8 +29964,7 @@ async function migrateHealthTypes() {
 
   const usersSnap = await db.collection('users').get();
   for (const userDoc of usersSnap.docs) {
-    const subSnap = await userDoc.ref.collection('health')
-      .where('typesOfgiveaway', '==', 'health').get();
+    const subSnap = await userDoc.ref.collection('health').where('typesOfgiveaway', '==', 'health').get();
     if (subSnap.empty) continue;
     const batch = db.batch();
     subSnap.docs.forEach(d => batch.update(d.ref, { typesOfgiveaway: 'health voucher' }));
@@ -30181,38 +29986,23 @@ app.post('/register-merchant', async (req, res) => {
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
     const phonenumber = decoded.phone_number || decoded.uid;
-    if (!phonenumber) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
+    if (!phonenumber) return res.status(400).json({ success: false, message: 'No phone in token' });
 
-    const {
-      businessName,
-      businessAddress,
-      businessType,
-      cardNo,
-      bvnMerchant,
-      imageBase64,
-    } = req.body;
+    const { businessName, businessAddress, businessType, cardNo, bvnMerchant, imageBase64 } = req.body;
 
     if (!businessName || !businessAddress || !businessType || !cardNo || !imageBase64) {
       return res.status(400).json({ success: false, message: 'Missing required fields' });
     }
-
-    if (
-      typeof businessName !== 'string' || businessName.length > 100 ||
-      typeof businessAddress !== 'string' || businessAddress.length > 300
-    ) {
+    if (typeof businessName !== 'string' || businessName.length > 100 ||
+        typeof businessAddress !== 'string' || businessAddress.length > 300) {
       return res.status(400).json({ success: false, message: 'Field too long' });
     }
-
     if (bvnMerchant && !/^\d{11}$/.test(bvnMerchant)) {
       return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
     }
-
     if (typeof imageBase64 !== 'string' || imageBase64.length > 8_000_000) {
       return res.status(400).json({ success: false, message: 'Image too large or invalid' });
     }
-
     if (typeof cardNo !== 'string' || cardNo.length < 4 || cardNo.length > 64) {
       return res.status(400).json({ success: false, message: 'Invalid cardNo' });
     }
@@ -30227,27 +30017,15 @@ app.post('/register-merchant', async (req, res) => {
     const globalCardRef = admin.firestore().collection('Cards').doc(cardNo);
 
     const [userSnap, userCardSnap, globalCardSnap, merchantSnap] = await Promise.all([
-      userRef.get(),
-      userCardRef.get(),
-      globalCardRef.get(),
+      userRef.get(), userCardRef.get(), globalCardRef.get(),
       userRef.collection('Cards').where('cardType', '==', 'merchant').limit(1).get(),
     ]);
 
-    if (!userSnap.exists) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
-    if (!userCardSnap.exists) {
-      return res.status(404).json({ success: false, message: 'Card not found on your account' });
-    }
-    if (!globalCardSnap.exists) {
-      return res.status(404).json({ success: false, message: 'Card not found' });
-    }
+    if (!userSnap.exists) return res.status(404).json({ success: false, message: 'User not found' });
+    if (!userCardSnap.exists) return res.status(404).json({ success: false, message: 'Card not found on your account' });
+    if (!globalCardSnap.exists) return res.status(404).json({ success: false, message: 'Card not found' });
     if (!merchantSnap.empty) {
-      return res.status(409).json({
-        success: false,
-        code: 'ALREADY_MERCHANT',
-        message: 'You already have a merchant card registered',
-      });
+      return res.status(409).json({ success: false, code: 'ALREADY_MERCHANT', message: 'You already have a merchant card registered' });
     }
 
     const userData = userSnap.data();
@@ -30266,41 +30044,29 @@ app.post('/register-merchant', async (req, res) => {
     const timestamp = admin.firestore.FieldValue.serverTimestamp();
     const batch = admin.firestore().batch();
 
-    batch.set(
-      userCardRef,
-      {
-        cardType: 'merchant',
-        businessAddress,
-        businessName,
-        businessType: mappedType,
-        imageUrl,
-        bvnMerchant: bvnMerchant || '',
-        firstname,
-        lastname,
-        fcm,
-        updatedAt: timestamp,
-      },
-      { merge: true },
-    );
+    batch.set(userCardRef, {
+      cardType: 'merchant',
+      businessAddress,
+      businessName,
+      businessType: mappedType,
+      imageUrl,
+      bvnMerchant: bvnMerchant || '',
+      firstname,
+      lastname,
+      fcm,
+      updatedAt: timestamp,
+    }, { merge: true });
 
-    batch.set(
-      globalCardRef,
-      {
-        cardType: 'merchant',
-        businessAddress,
-        businessName,
-        businessType: mappedType,
-        imageUrl,
-        updatedAt: timestamp,
-      },
-      { merge: true },
-    );
+    batch.set(globalCardRef, {
+      cardType: 'merchant',
+      businessAddress,
+      businessName,
+      businessType: mappedType,
+      imageUrl,
+      updatedAt: timestamp,
+    }, { merge: true });
 
-    batch.set(
-      userRef,
-      { posactivated: true, updatedAt: timestamp },
-      { merge: true },
-    );
+    batch.set(userRef, { posactivated: true, updatedAt: timestamp }, { merge: true });
 
     await batch.commit();
 
@@ -30311,15 +30077,12 @@ app.post('/register-merchant', async (req, res) => {
     });
   } catch (error) {
     console.error('Merchant registration error:', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Internal server error',
-    });
+    return res.status(500).json({ success: false, message: error.message || 'Internal server error' });
   }
 });
 
 // ─────────────────────────────────────────────────────
-// XPRESS CUSTOMER DATA (with migration + health voucher logic)
+// XPRESS CUSTOMER DATA
 // ─────────────────────────────────────────────────────
 app.post('/xpress-customer-data', async (req, res) => {
   let userId;
@@ -30330,38 +30093,28 @@ app.post('/xpress-customer-data', async (req, res) => {
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
     userId = decoded.phone_number || decoded.uid;
-    if (!userId) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
+    if (!userId) return res.status(400).json({ success: false, message: 'No phone in token' });
   } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
   }
 
   try {
     let { cardId, customerId: bodyCustomerId } = req.body;
-
-    if (!cardId) {
-      return res.status(400).json({ success: false, message: 'Missing cardId' });
-    }
+    if (!cardId) return res.status(400).json({ success: false, message: 'Missing cardId' });
 
     let cardRef = db.collection('users').doc(userId).collection('Cards').doc(cardId);
     const cardSnap = await cardRef.get();
-    if (!cardSnap.exists) {
-      return res.status(404).json({ success: false, message: 'Card not found' });
-    }
+    if (!cardSnap.exists) return res.status(404).json({ success: false, message: 'Card not found' });
 
     const currentCardData = cardSnap.data();
     const customerId = currentCardData?.xpress?.customerId;
-
-    if (!customerId) {
-      return res.status(400).json({ success: false, message: 'Card has no Xpress wallet' });
-    }
+    if (!customerId) return res.status(400).json({ success: false, message: 'Card has no Xpress wallet' });
 
     if (bodyCustomerId && bodyCustomerId !== customerId) {
       return res.status(403).json({ success: false, message: 'customerId mismatch' });
     }
 
-    // Country guard — Xpress is Nigeria-only
+    // Country guard
     const userDocForCountry = await db.collection('users').doc(userId).get();
     const userCountry = userDocForCountry.exists
       ? userDocForCountry.data().countryCode || detectCountryFromPhone(userId)
@@ -30388,9 +30141,7 @@ app.post('/xpress-customer-data', async (req, res) => {
     );
 
     const wallet = response.data?.wallet;
-    if (!wallet) {
-      return res.status(404).json({ success: false, message: 'Wallet not found on Xpress' });
-    }
+    if (!wallet) return res.status(404).json({ success: false, message: 'Wallet not found on Xpress' });
 
     const newBalance = Number(wallet.availableBalance || 0);
     const newAccountNumber = wallet.accountNumber;
@@ -30415,10 +30166,7 @@ app.post('/xpress-customer-data', async (req, res) => {
       lastSyncedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
 
-    const syncData = {
-      balance: newBalance,
-      xpress: walletData,
-    };
+    const syncData = { balance: newBalance, xpress: walletData };
 
     let finalCardId = cardId;
 
@@ -30430,7 +30178,6 @@ app.post('/xpress-customer-data', async (req, res) => {
       const newGlobalCardRef = db.collection('Cards').doc(newAccountNumber);
 
       const batch = db.batch();
-
       const updatedCardData = {
         ...currentCardData,
         ...syncData,
@@ -30441,7 +30188,6 @@ app.post('/xpress-customer-data', async (req, res) => {
 
       batch.set(newUserCardRef, updatedCardData, { merge: true });
       batch.set(newGlobalCardRef, updatedCardData, { merge: true });
-
       batch.delete(cardRef);
       batch.delete(oldGlobalCardRef);
 
@@ -30454,7 +30200,6 @@ app.post('/xpress-customer-data', async (req, res) => {
       });
 
       await batch.commit();
-
       finalCardId = newAccountNumber;
     } else {
       Promise.allSettled([
@@ -30472,10 +30217,8 @@ app.post('/xpress-customer-data', async (req, res) => {
     // Ensure user has a health voucher
     try {
       const healthSnap = await db.collection('users').doc(userId).collection('health').limit(1).get();
-
       if (healthSnap.empty) {
         const existingVoucherSnap = await db.collection('users').doc(userId).collection('voucher').limit(1).get();
-
         const newHealthCardNumber = Math.floor(1000000000 + Math.random() * 9000000000).toString();
         const newHealthDocId = db.collection('health').doc().id;
         const batch = db.batch();
@@ -30484,7 +30227,6 @@ app.post('/xpress-customer-data', async (req, res) => {
 
         if (!existingVoucherSnap.empty) {
           const sourceVoucher = existingVoucherSnap.docs[0].data();
-
           const newHealthData = {
             ...sourceVoucher,
             businessType: 'health',
@@ -30497,33 +30239,21 @@ app.post('/xpress-customer-data', async (req, res) => {
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             balance: 0,
           };
-
           batch.set(userHealthRef, newHealthData);
           batch.set(globalHealthRef, newHealthData);
           await batch.commit();
           console.log(`✅ Automatically created health voucher for user ${userId}`);
         } else {
           const blankHealthData = {
-            age: '',
-            balance: 0,
-            businessType: 'health',
-            cardName: 'health',
-            cardNumber: newHealthCardNumber,
-            cardType: 'voucher',
+            age: '', balance: 0, businessType: 'health', cardName: 'health',
+            cardNumber: newHealthCardNumber, cardType: 'voucher',
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            faculty: '',
-            fcm: currentCardData.fcm || '',
+            faculty: '', fcm: currentCardData.fcm || '',
             firstname: currentCardData.firstname || walletData.firstName || '',
-            gender: '',
-            lastname: currentCardData.lastname || walletData.lastName || '',
-            notification: false,
-            num: 'health',
-            phonenumber: userId,
-            religion: '',
-            typesOfgiveaway: 'health voucher',
-            university: '',
+            gender: '', lastname: currentCardData.lastname || walletData.lastName || '',
+            notification: false, num: 'health', phonenumber: userId,
+            religion: '', typesOfgiveaway: 'health voucher', university: '',
           };
-
           batch.set(userHealthRef, blankHealthData);
           batch.set(globalHealthRef, blankHealthData);
           await batch.commit();
@@ -30540,41 +30270,29 @@ app.post('/xpress-customer-data', async (req, res) => {
     });
   } catch (error) {
     console.error('Xpress wallet data error:', error.response?.data || error.message);
-
     const { cardId } = req.body;
     if (cardId) {
       try {
-        const cardDoc = await db
-          .collection('users').doc(userId)
-          .collection('Cards').doc(cardId)
-          .get();
-
+        const cardDoc = await db.collection('users').doc(userId).collection('Cards').doc(cardId).get();
         const cachedData = cardDoc.data()?.xpress;
         if (cachedData) {
           return res.status(200).json({
-            success: true,
-            isCached: true,
-            cardId,
-            data: { wallet: cachedData },
+            success: true, isCached: true, cardId, data: { wallet: cachedData },
           });
         }
       } catch (fallbackErr) {
         console.error('Fallback DB read failed:', fallbackErr);
       }
     }
-
     return res.status(error.response?.status || 500).json({
       success: false,
-      message:
-        error.response?.data?.message ||
-        error.message ||
-        'Failed to fetch wallet data',
+      message: error.response?.data?.message || error.message || 'Failed to fetch wallet data',
     });
   }
 });
 
 // ─────────────────────────────────────────────────────
-// TIER 1: CREATE XPRESS WALLET
+// TIER 1 WALLET
 // ─────────────────────────────────────────────────────
 app.post('/create-xpress-wallet', async (req, res) => {
   let userId;
@@ -30585,31 +30303,17 @@ app.post('/create-xpress-wallet', async (req, res) => {
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
     userId = decoded.phone_number || decoded.uid;
-    if (!userId) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
+    if (!userId) return res.status(400).json({ success: false, message: 'No phone in token' });
   } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
   }
 
   try {
-    const {
-      bvn,
-      firstName,
-      lastName,
-      dateOfBirth,
-      email,
-      address,
-      transactionNo,
-      fcmToken,
-    } = req.body;
+    const { bvn, firstName, lastName, dateOfBirth, email, address, transactionNo, fcmToken } = req.body;
 
     const userRef = db.collection('users').doc(userId);
     const userDoc = await userRef.get();
-
-    if (!userDoc.exists) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
+    if (!userDoc.exists) return res.status(404).json({ success: false, message: 'User not found' });
 
     const userData = userDoc.data();
 
@@ -30645,7 +30349,6 @@ app.post('/create-xpress-wallet', async (req, res) => {
       const rawBizName = userData.businessname || userData.firstname || firstName;
       const cleanBizName = rawBizName.replace(/[^a-zA-Z\s]/g, '').trim();
       const nameParts = cleanBizName.split(/\s+/);
-
       if (nameParts.length > 1) {
         xpressFirstName = nameParts[0];
         xpressLastName = nameParts.slice(1).join(' ').substring(0, 45);
@@ -30663,7 +30366,6 @@ app.post('/create-xpress-wallet', async (req, res) => {
     if (cleanBvn.length !== 11) {
       return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
     }
-
     if (!/^\S+@\S+\.\S+$/.test(email)) {
       return res.status(400).json({ success: false, message: 'Invalid email' });
     }
@@ -30692,13 +30394,8 @@ app.post('/create-xpress-wallet', async (req, res) => {
         success: true,
         message: 'Wallet already created',
         data: {
-          customerId: d.customerId,
-          walletId: d.walletId,
-          accountNumber: d.accountNumber,
-          accountName: d.accountName,
-          bankName: d.bankName,
-          bankCode: d.bankCode,
-          tier: d.tier,
+          customerId: d.customerId, walletId: d.walletId, accountNumber: d.accountNumber,
+          accountName: d.accountName, bankName: d.bankName, bankCode: d.bankCode, tier: d.tier,
         },
       });
     }
@@ -30804,47 +30501,27 @@ app.post('/create-xpress-wallet', async (req, res) => {
     batch.set(newCardRef, cardData);
     batch.set(newGlobalCardRef, cardData);
 
-    batch.set(
-      userRef,
-      {
-        xpress: xpressReference,
-        nubanEnabled: true,
-        tier: 'TIER_1',
-        updatedAt: timeStampDate,
-      },
-      { merge: true },
-    );
+    batch.set(userRef, {
+      xpress: xpressReference,
+      nubanEnabled: true,
+      tier: 'TIER_1',
+      updatedAt: timeStampDate,
+    }, { merge: true });
 
     batch.set(createLogRef, {
-      type: 'WalletCreated',
-      provider: 'xpress',
-      status: 'success',
-      userId,
-      newCardId,
-      customerId: customer.id,
-      walletId: wallet.id,
-      accountNumber: wallet.accountNumber,
-      accountName: wallet.accountName,
-      bankName: wallet.bankName,
-      tier: 'TIER_1',
-      paymentMethod: 'xpress',
-      transactionNo,
-      date: timeStampDate,
+      type: 'WalletCreated', provider: 'xpress', status: 'success',
+      userId, newCardId, customerId: customer.id, walletId: wallet.id,
+      accountNumber: wallet.accountNumber, accountName: wallet.accountName,
+      bankName: wallet.bankName, tier: 'TIER_1',
+      paymentMethod: 'xpress', transactionNo, date: timeStampDate,
     });
 
     batch.set(db.collection('AllTransaction').doc(transactionNo), {
-      type: 'WalletCreated',
-      provider: 'xpress',
-      userId,
-      newCardId,
-      customerId: customer.id,
-      walletId: wallet.id,
-      accountNumber: wallet.accountNumber,
-      tier: 'TIER_1',
-      status: 'success',
-      paymentMethod: 'xpress',
-      reference: transactionNo,
-      date: timeStampDate,
+      type: 'WalletCreated', provider: 'xpress', userId, newCardId,
+      customerId: customer.id, walletId: wallet.id,
+      accountNumber: wallet.accountNumber, tier: 'TIER_1',
+      status: 'success', paymentMethod: 'xpress',
+      reference: transactionNo, date: timeStampDate,
     });
 
     await batch.commit();
@@ -30892,9 +30569,7 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
     userId = decoded.phone_number || decoded.uid;
-    if (!userId) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
+    if (!userId) return res.status(400).json({ success: false, message: 'No phone in token' });
   } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
   }
@@ -30902,37 +30577,26 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
   let uploadedPassportPath = null;
 
   try {
-    const {
-      cardId, bvn, firstName, lastName, dateOfBirth, email, address, passportPhoto, transactionNo,
-    } = req.body;
+    const { cardId, bvn, firstName, lastName, dateOfBirth, email, address, passportPhoto, transactionNo } = req.body;
 
     if (!cardId || !bvn || !firstName || !lastName || !dateOfBirth || !email || !address || !passportPhoto || !transactionNo) {
       return res.status(400).json({ success: false, message: 'Missing required Tier 2 fields' });
     }
-
     if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
       return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
     }
 
     const cleanBvn = String(bvn).replace(/\D/g, '');
-    if (cleanBvn.length !== 11) {
-      return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
-    }
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
-      return res.status(400).json({ success: false, message: 'Invalid email' });
-    }
+    if (cleanBvn.length !== 11) return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
+    if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ success: false, message: 'Invalid email' });
     if (typeof passportPhoto !== 'string' || passportPhoto.length > 8_000_000) {
       return res.status(400).json({ success: false, message: 'Passport photo too large' });
     }
 
     const dob = new Date(dateOfBirth);
-    if (isNaN(dob.getTime())) {
-      return res.status(400).json({ success: false, message: 'Invalid date of birth' });
-    }
+    if (isNaN(dob.getTime())) return res.status(400).json({ success: false, message: 'Invalid date of birth' });
     const ageYears = (Date.now() - dob.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
-    if (ageYears < 18) {
-      return res.status(400).json({ success: false, message: 'Must be 18 or older' });
-    }
+    if (ageYears < 18) return res.status(400).json({ success: false, message: 'Must be 18 or older' });
     const formattedDob = dob.toISOString().split('T')[0];
 
     const cleanPhone = userId.replace(/\D/g, '');
@@ -30942,19 +30606,12 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
     const upgradeLogRef = userRef.collection('Transactions').doc(transactionNo);
 
     const [userDoc, cardDoc, existingLog] = await Promise.all([
-      userRef.get(),
-      cardRef.get(),
-      upgradeLogRef.get(),
+      userRef.get(), cardRef.get(), upgradeLogRef.get(),
     ]);
 
     if (existingLog.exists && existingLog.data().status === 'success') {
-      return res.status(200).json({
-        success: true,
-        message: 'Tier 2 upgrade already completed',
-        data: existingLog.data(),
-      });
+      return res.status(200).json({ success: true, message: 'Tier 2 upgrade already completed', data: existingLog.data() });
     }
-
     if (!userDoc.exists) return res.status(404).json({ success: false, message: 'User not found' });
     if (!cardDoc.exists) return res.status(404).json({ success: false, message: 'Card not found' });
 
@@ -30977,7 +30634,6 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
     if (!existingXpress?.customerId) {
       return res.status(400).json({ success: false, message: 'No Tier 1 wallet found. Create one first.' });
     }
-
     if (currentTier === 'TIER_2' || currentTier === 'TIER_3') {
       return res.status(400).json({ success: false, message: `User already has a ${currentTier.replace('_', ' ')} account.` });
     }
@@ -31025,11 +30681,7 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
       );
     } catch (xpressError) {
       console.error('XPRESS TIER 2 ERROR:', xpressError.response?.data || xpressError.message);
-
-      if (uploadedPassportPath) {
-        try { await bucket.file(uploadedPassportPath).delete(); } catch {}
-      }
-
+      if (uploadedPassportPath) { try { await bucket.file(uploadedPassportPath).delete(); } catch {} }
       return res.status(xpressError.response?.status || 400).json({
         success: false,
         message: xpressError.response?.data?.message || 'Failed to upgrade to Tier 2',
@@ -31038,13 +30690,8 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
 
     const newTier = xpressResponse.data?.customer?.tier;
     if (newTier !== 'TIER_2' && newTier !== 'TIER_3') {
-      if (uploadedPassportPath) {
-        try { await bucket.file(uploadedPassportPath).delete(); } catch {}
-      }
-      return res.status(400).json({
-        success: false,
-        message: `Xpress upgrade failed. Current tier: ${newTier}`,
-      });
+      if (uploadedPassportPath) { try { await bucket.file(uploadedPassportPath).delete(); } catch {} }
+      return res.status(400).json({ success: false, message: `Xpress upgrade failed. Current tier: ${newTier}` });
     }
 
     const timeStampDate = admin.firestore.FieldValue.serverTimestamp();
@@ -31062,38 +30709,22 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
     const batch = db.batch();
     batch.set(cardRef, { xpress: updatedXpress, updatedAt: timeStampDate }, { merge: true });
     batch.set(userRef, {
-      xpress: updatedXpress,
-      tier: 'TIER_2',
-      passportPhoto: passportUrl,
-      updatedAt: timeStampDate,
+      xpress: updatedXpress, tier: 'TIER_2',
+      passportPhoto: passportUrl, updatedAt: timeStampDate,
     }, { merge: true });
 
     batch.set(upgradeLogRef, {
-      type: 'TierUpgrade',
-      provider: 'xpress',
-      status: 'success',
-      userId,
-      cardId,
-      fromTier: currentTier,
-      toTier: 'TIER_2',
-      customerId: existingXpress.customerId,
-      accountNumber: existingXpress.accountNumber,
-      passportPhoto: passportUrl,
-      reference: transactionNo,
-      transactionNo,
-      date: timeStampDate,
+      type: 'TierUpgrade', provider: 'xpress', status: 'success',
+      userId, cardId, fromTier: currentTier, toTier: 'TIER_2',
+      customerId: existingXpress.customerId, accountNumber: existingXpress.accountNumber,
+      passportPhoto: passportUrl, reference: transactionNo,
+      transactionNo, date: timeStampDate,
     });
 
     batch.set(db.collection('AllTransaction').doc(transactionNo), {
-      type: 'TierUpgrade',
-      provider: 'xpress',
-      userId,
-      cardId,
-      fromTier: currentTier,
-      toTier: 'TIER_2',
-      status: 'success',
-      reference: transactionNo,
-      date: timeStampDate,
+      type: 'TierUpgrade', provider: 'xpress', userId, cardId,
+      fromTier: currentTier, toTier: 'TIER_2', status: 'success',
+      reference: transactionNo, date: timeStampDate,
     });
 
     await batch.commit();
@@ -31102,8 +30733,7 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
       success: true,
       message: 'Tier 2 upgrade completed successfully',
       data: {
-        cardId,
-        tier: 'TIER_2',
+        cardId, tier: 'TIER_2',
         accountNumber: existingXpress.accountNumber,
         accountName: existingXpress.accountName,
         passportPhoto: passportUrl,
@@ -31111,14 +30741,9 @@ app.post('/create-xpress-tier2-wallet', async (req, res) => {
       },
     });
   } catch (error) {
-    if (uploadedPassportPath) {
-      try { await bucket.file(uploadedPassportPath).delete(); } catch {}
-    }
+    if (uploadedPassportPath) { try { await bucket.file(uploadedPassportPath).delete(); } catch {} }
     console.error('TIER 2 ERROR:', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Unable to upgrade to Tier 2',
-    });
+    return res.status(500).json({ success: false, message: error.message || 'Unable to upgrade to Tier 2' });
   }
 });
 
@@ -31134,9 +30759,7 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
     }
     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
     userId = decoded.phone_number || decoded.uid;
-    if (!userId) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
+    if (!userId) return res.status(400).json({ success: false, message: 'No phone in token' });
   } catch {
     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
   }
@@ -31144,25 +30767,18 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
   const uploadedFiles = [];
 
   try {
-    const {
-      cardId, bvn, firstName, lastName, dateOfBirth, email, address, passportPhoto, utilityBill, transactionNo,
-    } = req.body;
+    const { cardId, bvn, firstName, lastName, dateOfBirth, email, address, passportPhoto, utilityBill, transactionNo } = req.body;
 
     if (!cardId || !bvn || !firstName || !lastName || !dateOfBirth || !email || !address || !passportPhoto || !utilityBill || !transactionNo) {
       return res.status(400).json({ success: false, message: 'All Tier 3 information and documents are required.' });
     }
-
     if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
       return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
     }
 
     const cleanBvn = String(bvn).replace(/\D/g, '');
-    if (cleanBvn.length !== 11) {
-      return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
-    }
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
-      return res.status(400).json({ success: false, message: 'Invalid email' });
-    }
+    if (cleanBvn.length !== 11) return res.status(400).json({ success: false, message: 'BVN must be 11 digits' });
+    if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ success: false, message: 'Invalid email' });
     if (typeof passportPhoto !== 'string' || passportPhoto.length > 8_000_000) {
       return res.status(400).json({ success: false, message: 'Passport photo too large' });
     }
@@ -31171,13 +30787,9 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
     }
 
     const dob = new Date(dateOfBirth);
-    if (isNaN(dob.getTime())) {
-      return res.status(400).json({ success: false, message: 'Invalid date of birth' });
-    }
+    if (isNaN(dob.getTime())) return res.status(400).json({ success: false, message: 'Invalid date of birth' });
     const ageYears = (Date.now() - dob.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
-    if (ageYears < 18) {
-      return res.status(400).json({ success: false, message: 'Must be 18 or older' });
-    }
+    if (ageYears < 18) return res.status(400).json({ success: false, message: 'Must be 18 or older' });
     const formattedDob = dob.toISOString().split('T')[0];
 
     const cleanPhone = userId.replace(/\D/g, '');
@@ -31187,19 +30799,12 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
     const upgradeLogRef = userRef.collection('Transactions').doc(transactionNo);
 
     const [userDoc, cardDoc, existingLog] = await Promise.all([
-      userRef.get(),
-      cardRef.get(),
-      upgradeLogRef.get(),
+      userRef.get(), cardRef.get(), upgradeLogRef.get(),
     ]);
 
     if (existingLog.exists && existingLog.data().status === 'success') {
-      return res.status(200).json({
-        success: true,
-        message: 'Tier 3 upgrade already completed',
-        data: existingLog.data(),
-      });
+      return res.status(200).json({ success: true, message: 'Tier 3 upgrade already completed', data: existingLog.data() });
     }
-
     if (!userDoc.exists) return res.status(404).json({ success: false, message: 'User not found.' });
     if (!cardDoc.exists) return res.status(404).json({ success: false, message: 'Card not found.' });
 
@@ -31222,7 +30827,6 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
     if (!existingXpress?.customerId) {
       return res.status(400).json({ success: false, message: 'No Tier 1 wallet found. Create one first.' });
     }
-
     if (currentTier === 'TIER_3') {
       return res.status(400).json({ success: false, message: 'User already has a TIER 3 account.' });
     }
@@ -31256,9 +30860,7 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
       );
     } catch (uploadError) {
       console.error('DOCUMENT UPLOAD ERROR:', uploadError.message);
-      for (const p of uploadedFiles) {
-        try { await bucket.file(p).delete(); } catch {}
-      }
+      for (const p of uploadedFiles) { try { await bucket.file(p).delete(); } catch {} }
       return res.status(400).json({ success: false, message: 'Failed to upload KYC documents' });
     }
 
@@ -31287,11 +30889,7 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
       );
     } catch (xpressError) {
       console.error('XPRESS TIER 3 UPGRADE ERROR:', xpressError.response?.data || xpressError.message);
-
-      for (const p of uploadedFiles) {
-        try { await bucket.file(p).delete(); } catch {}
-      }
-
+      for (const p of uploadedFiles) { try { await bucket.file(p).delete(); } catch {} }
       return res.status(xpressError.response?.status || 400).json({
         success: false,
         message: xpressError.response?.data?.message || 'Failed to upgrade to Tier 3',
@@ -31300,13 +30898,8 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
 
     const newTier = xpressResponse.data?.customer?.tier;
     if (newTier !== 'TIER_3') {
-      for (const p of uploadedFiles) {
-        try { await bucket.file(p).delete(); } catch {}
-      }
-      return res.status(400).json({
-        success: false,
-        message: `Xpress upgrade failed. Current tier: ${newTier}`,
-      });
+      for (const p of uploadedFiles) { try { await bucket.file(p).delete(); } catch {} }
+      return res.status(400).json({ success: false, message: `Xpress upgrade failed. Current tier: ${newTier}` });
     }
 
     const timeStampDate = admin.firestore.FieldValue.serverTimestamp();
@@ -31325,40 +30918,23 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
     const batch = db.batch();
     batch.set(cardRef, { xpress: updatedXpress, updatedAt: timeStampDate }, { merge: true });
     batch.set(userRef, {
-      xpress: updatedXpress,
-      tier: 'TIER_3',
-      passportPhoto: passportUrl,
-      utilityBill: utilityBillUrl,
+      xpress: updatedXpress, tier: 'TIER_3',
+      passportPhoto: passportUrl, utilityBill: utilityBillUrl,
       updatedAt: timeStampDate,
     }, { merge: true });
 
     batch.set(upgradeLogRef, {
-      type: 'TierUpgrade',
-      provider: 'xpress',
-      status: 'success',
-      userId,
-      cardId,
-      fromTier: currentTier,
-      toTier: 'TIER_3',
-      customerId: existingXpress.customerId,
-      accountNumber: existingXpress.accountNumber,
-      passportPhoto: passportUrl,
-      utilityBill: utilityBillUrl,
-      reference: transactionNo,
-      transactionNo,
-      date: timeStampDate,
+      type: 'TierUpgrade', provider: 'xpress', status: 'success',
+      userId, cardId, fromTier: currentTier, toTier: 'TIER_3',
+      customerId: existingXpress.customerId, accountNumber: existingXpress.accountNumber,
+      passportPhoto: passportUrl, utilityBill: utilityBillUrl,
+      reference: transactionNo, transactionNo, date: timeStampDate,
     });
 
     batch.set(db.collection('AllTransaction').doc(transactionNo), {
-      type: 'TierUpgrade',
-      provider: 'xpress',
-      userId,
-      cardId,
-      fromTier: currentTier,
-      toTier: 'TIER_3',
-      status: 'success',
-      reference: transactionNo,
-      date: timeStampDate,
+      type: 'TierUpgrade', provider: 'xpress', userId, cardId,
+      fromTier: currentTier, toTier: 'TIER_3', status: 'success',
+      reference: transactionNo, date: timeStampDate,
     });
 
     await batch.commit();
@@ -31367,8 +30943,7 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
       success: true,
       message: 'Tier 3 upgrade completed successfully',
       data: {
-        cardId,
-        tier: 'TIER_3',
+        cardId, tier: 'TIER_3',
         accountNumber: existingXpress.accountNumber,
         accountName: existingXpress.accountName,
         passportPhoto: passportUrl,
@@ -31377,9 +30952,7 @@ app.post('/create-xpress-tier3-wallet', async (req, res) => {
       },
     });
   } catch (error) {
-    for (const p of uploadedFiles) {
-      try { await bucket.file(p).delete(); } catch {}
-    }
+    for (const p of uploadedFiles) { try { await bucket.file(p).delete(); } catch {} }
     console.error('TIER 3 ERROR:', error);
     return res.status(error.response?.status || 500).json({
       success: false,
