@@ -2221,7 +2221,7 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   customer: {
     name: shortName, // Max 10 characters
     email: customerEmail,
-    phone: formattedPhone,
+    phone: '2349153525725',
   },
   sender: 'Transfr',
   send: true,        // Use boolean
