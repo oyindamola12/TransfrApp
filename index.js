@@ -28663,14 +28663,15 @@ app.post('/api/auth/verify-login-passcode', async (req, res) => {
 // ─────────────────────────────────────────────────────
 app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   try {
-    const { phone, countryCode } = req.body;
+    const { phone } = req.body;
 
     if (!phone) {
       return res.status(400).json({ success: false, message: 'Phone number is required' });
     }
 
-    const formattedPhone = formatPhone(phone, countryCode);
+    const formattedPhone = formatPhone(phone);
 
+    // 👈 FIX: use formattedPhone for the Firestore doc lookup
     const userSnap = await db.collection('users').doc(formattedPhone).get();
     if (!userSnap.exists) {
       return res.status(404).json({ success: false, message: 'User does not have an account sign up.' });
@@ -28687,7 +28688,7 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
       customer: {
         name: shortName,
         email: customerEmail,
-        phone: formattedPhone,
+       phone: formattedPhone.replace(/^\+/, ''), 
       },
       sender: 'Transfr',
       send: true,
@@ -28734,7 +28735,7 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
 // ─────────────────────────────────────────────────────
 app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
   try {
-    const { phone, name, countryCode } = req.body;
+    const { phone, name } = req.body;
 
     if (!phone) {
       return res.status(400).json({ success: false, message: 'Phone number is required' });
@@ -28743,7 +28744,7 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
       return res.status(400).json({ success: false, message: 'First name is required' });
     }
 
-    const formattedPhone = formatPhone(phone, countryCode);
+    const formattedPhone = formatPhone(phone);
 
     const userSnap = await db.collection('users').doc(formattedPhone).get();
     if (userSnap.exists) {
@@ -28759,7 +28760,7 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
       customer: {
         name: shortName,
         email: customerEmail,
-        phone: formattedPhone,
+       phone: formattedPhone.replace(/^\+/, ''), // 👈 same fix
       },
       sender: 'Transfr',
       send: true,
@@ -28806,13 +28807,13 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
 // ─────────────────────────────────────────────────────
 app.post('/api/auth/send-flutterwave-otp-resetOTP', async (req, res) => {
   try {
-    const { phone, name, countryCode } = req.body;
+    const { phone, name} = req.body;
 
     if (!phone) {
       return res.status(400).json({ success: false, message: 'Phone number is required' });
     }
 
-    const formattedPhone = formatPhone(phone, countryCode);
+    const formattedPhone = formatPhone(phone);
 
     const customerName = name || 'Transfr User';
     const shortName = customerName.substring(0, 10);
@@ -28823,7 +28824,7 @@ app.post('/api/auth/send-flutterwave-otp-resetOTP', async (req, res) => {
       customer: {
         name: shortName,
         email: customerEmail,
-        phone: formattedPhone,
+        phone: formattedPhone.replace(/^\+/, ''), // 👈 same fix
       },
       sender: 'Transfr',
       send: true,
