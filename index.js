@@ -2304,7 +2304,7 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
       },
       sender: 'Transfr',
       send: true,        // Use boolean
-      medium: ['sms'],   // Use array
+     medium: [ 'sms', 'whatsapp' ],   // Use array  // Use array
       expiry: 5,
     };
 
@@ -2383,7 +2383,7 @@ app.post('/api/auth/send-flutterwave-otp-resetOTP', async (req, res) => {
       },
       sender: 'Transfr',
       send: true,        // Use boolean
-      medium: ['sms'],   // Use array
+      medium: [ 'sms', 'whatsapp' ],   // Use array   // Use array
       expiry: 5,
     };
 
