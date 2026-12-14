@@ -2221,11 +2221,11 @@ app.post('/api/auth/send-flutterwave-otp', async (req, res) => {
   customer: {
     name: shortName, // Max 10 characters
     email: customerEmail,
-    phone: '2349153525725',
+    phone: formattedPhone,
   },
   sender: 'Transfr',
   send: true,        // Use boolean
-  medium: ['sms'],   // Use array
+  medium: "[ sms, whatsapp ]",   // Use array
   expiry: 5,
 };
 
