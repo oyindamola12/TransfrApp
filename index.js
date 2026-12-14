@@ -28418,6 +28418,9 @@ const RESET_WINDOW_MS = 60 * 60 * 1000;
 // ─────────────────────────────────────────────────────
 // GET BANKS LIST
 // ─────────────────────────────────────────────────────
+app.get('/', (req, res) => {
+  res.status(200).json({ status: 'ok' });
+});
 app.get('/xpress/banks', async (req, res) => {
   try {
     const now = Date.now();
@@ -28744,7 +28747,9 @@ app.post('/api/auth/send-flutterwave-otp-signup', async (req, res) => {
       return res.status(400).json({ success: false, message: 'First name is required' });
     }
 
+
     const formattedPhone = formatPhone(phone);
+    
 
     const userSnap = await db.collection('users').doc(formattedPhone).get();
     if (userSnap.exists) {
