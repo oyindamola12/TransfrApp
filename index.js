@@ -18053,7 +18053,7 @@ app.post('/xpress-customer-data', async (req, res) => {
   }
 
   try {
-    let { cardId, customerId: bodyCustomerId } = req.body;
+    const { cardId } = req.body;
 
     if (!cardId) {
       return res.status(400).json({ success: false, message: 'Missing cardId' });
@@ -18074,9 +18074,7 @@ app.post('/xpress-customer-data', async (req, res) => {
     }
 
     // If client sent a customerId, it must match the stored one
-    if (bodyCustomerId && bodyCustomerId !== customerId) {
-      return res.status(403).json({ success: false, message: 'customerId mismatch' });
-    }
+  
 
     // ─────────────────────────────────────────────────────
     // 1. CALL XPRESS
