@@ -2769,426 +2769,426 @@ app.post('/api/auth/reset-passcode/complete', async (req, res) => {
   }
 });
 
-app.post('/bank-withdrawal', async (req, res) => {
-  // ─────────────────────────────────────────────────────
-  // 🔒 AUTH: derive userId from verified token
-  // ─────────────────────────────────────────────────────
-  let userId;
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      return res.status(401).json({ success: false, message: 'No token provided' });
-    }
-    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
-    userId =  decoded.phone_number || decoded.uid;
-    if (!userId) {
-      return res.status(400).json({ success: false, message: 'No phone in token' });
-    }
-  } catch {
-    return res.status(401).json({ success: false, message: 'Invalid or expired token' });
-  }
+// app.post('/bank-withdrawal', async (req, res) => {
+//   // ─────────────────────────────────────────────────────
+//   // 🔒 AUTH: derive userId from verified token
+//   // ─────────────────────────────────────────────────────
+//   let userId;
+//   try {
+//     const authHeader = req.headers.authorization;
+//     if (!authHeader?.startsWith('Bearer ')) {
+//       return res.status(401).json({ success: false, message: 'No token provided' });
+//     }
+//     const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+//     userId =  decoded.phone_number || decoded.uid;
+//     if (!userId) {
+//       return res.status(400).json({ success: false, message: 'No phone in token' });
+//     }
+//   } catch {
+//     return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+//   }
 
-  let {
-    cardId,
-    cardType,
-    amount,
-    bankCode,
-    accountNumber,
-    accountName,
-    pin,
-    narration,
-    transactionNo,
-    // ❌ customerId, firstname, lastname, senderName — sourced from DB / token
-  } = req.body;
+//   let {
+//     cardId,
+//     cardType,
+//     amount,
+//     bankCode,
+//     accountNumber,
+//     accountName,
+//     pin,
+//     narration,
+//     transactionNo,
+//     // ❌ customerId, firstname, lastname, senderName — sourced from DB / token
+//   } = req.body;
 
-  amount = Number(amount);
+//   amount = Number(amount);
 
-  // ─────────────────────────────────────────────────────
-  // 1. VALIDATION
-  // ─────────────────────────────────────────────────────
-  if (!cardId || !amount || !bankCode || !accountNumber || !accountName || !pin || !transactionNo) {
-    return res.status(400).json({ success: false, message: 'Missing required fields' });
-  }
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
-    return res.status(400).json({ success: false, message: 'Invalid amount' });
-  }
-  if (!/^\d{10}$/.test(accountNumber)) {
-    return res.status(400).json({ success: false, message: 'Account number must be 10 digits' });
-  }
-  if (typeof bankCode !== 'string' || !/^\d{3,6}$/.test(bankCode)) {
-    return res.status(400).json({ success: false, message: 'Invalid bank code' });
-  }
-  if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
-    return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
-  }
-  if (typeof cardId !== 'string' || cardId.length < 4 || cardId.length > 64) {
-    return res.status(400).json({ success: false, message: 'Invalid cardId' });
-  }
-  if (accountName.length > 100) {
-    return res.status(400).json({ success: false, message: 'Account name too long' });
-  }
+//   // ─────────────────────────────────────────────────────
+//   // 1. VALIDATION
+//   // ─────────────────────────────────────────────────────
+//   if (!cardId || !amount || !bankCode || !accountNumber || !accountName || !pin || !transactionNo) {
+//     return res.status(400).json({ success: false, message: 'Missing required fields' });
+//   }
+//   if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
+//     return res.status(400).json({ success: false, message: 'Invalid amount' });
+//   }
+//   if (!/^\d{10}$/.test(accountNumber)) {
+//     return res.status(400).json({ success: false, message: 'Account number must be 10 digits' });
+//   }
+//   if (typeof bankCode !== 'string' || !/^\d{3,6}$/.test(bankCode)) {
+//     return res.status(400).json({ success: false, message: 'Invalid bank code' });
+//   }
+//   if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
+//     return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
+//   }
+//   if (typeof cardId !== 'string' || cardId.length < 4 || cardId.length > 64) {
+//     return res.status(400).json({ success: false, message: 'Invalid cardId' });
+//   }
+//   if (accountName.length > 100) {
+//     return res.status(400).json({ success: false, message: 'Account name too long' });
+//   }
 
-  const reference = transactionNo;
+//   const reference = transactionNo;
 
-  // ─────────────────────────────────────────────────────
-  // 2. REFERENCES
-  // ─────────────────────────────────────────────────────
-  const userRef = db.collection('users').doc(userId);
-  const cardRef = userRef.collection('Cards').doc(cardId);
-  const withdrawalRef = db.collection('withdrawal').doc(reference);
+//   // ─────────────────────────────────────────────────────
+//   // 2. REFERENCES
+//   // ─────────────────────────────────────────────────────
+//   const userRef = db.collection('users').doc(userId);
+//   const cardRef = userRef.collection('Cards').doc(cardId);
+//   const withdrawalRef = db.collection('withdrawal').doc(reference);
 
-  try {
-    // ─────────────────────────────────────────────────────
-    // 3. DUPLICATE CHECK — only reject success; allow retry after failure
-    // ─────────────────────────────────────────────────────
-    const existing = await withdrawalRef.get();
-    if (existing.exists && existing.data().status === 'success') {
-      return res.status(400).json({ success: false, message: 'Duplicate transaction' });
-    }
+//   try {
+//     // ─────────────────────────────────────────────────────
+//     // 3. DUPLICATE CHECK — only reject success; allow retry after failure
+//     // ─────────────────────────────────────────────────────
+//     const existing = await withdrawalRef.get();
+//     if (existing.exists && existing.data().status === 'success') {
+//       return res.status(400).json({ success: false, message: 'Duplicate transaction' });
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 4. VERIFY USER + CARD + PIN
-    // ─────────────────────────────────────────────────────
-    const [userDoc, cardDoc] = await Promise.all([userRef.get(), cardRef.get()]);
+//     // ─────────────────────────────────────────────────────
+//     // 4. VERIFY USER + CARD + PIN
+//     // ─────────────────────────────────────────────────────
+//     const [userDoc, cardDoc] = await Promise.all([userRef.get(), cardRef.get()]);
 
-    if (!userDoc.exists) {
-      return res.status(404).json({ success: false, message: 'User not found' });
-    }
-    if (!cardDoc.exists) {
-      return res.status(404).json({ success: false, message: 'Wallet not found' });
-    }
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ success: false, message: 'User not found' });
+//     }
+//     if (!cardDoc.exists) {
+//       return res.status(404).json({ success: false, message: 'Wallet not found' });
+//     }
 
-    const userData = userDoc.data();
-    const cardData = cardDoc.data();
+//     const userData = userDoc.data();
+//     const cardData = cardDoc.data();
 
-    // ── PIN verification: bcrypt if hashed, plaintext fallback + migrate ──
-    const storedPasscode = userData.transferPasscode;
-    if (!storedPasscode) {
-      return res.status(400).json({ success: false, message: 'No PIN set on account' });
-    }
+//     // ── PIN verification: bcrypt if hashed, plaintext fallback + migrate ──
+//     const storedPasscode = userData.transferPasscode;
+//     if (!storedPasscode) {
+//       return res.status(400).json({ success: false, message: 'No PIN set on account' });
+//     }
 
-    let pinOk;
-    let needsMigration = false;
-    if (storedPasscode.startsWith('$2')) {
-      pinOk = await bcrypt.compare(String(pin), storedPasscode);
-    } else {
-      pinOk = String(pin) === String(storedPasscode);
-      needsMigration = pinOk;
-    }
+//     let pinOk;
+//     let needsMigration = false;
+//     if (storedPasscode.startsWith('$2')) {
+//       pinOk = await bcrypt.compare(String(pin), storedPasscode);
+//     } else {
+//       pinOk = String(pin) === String(storedPasscode);
+//       needsMigration = pinOk;
+//     }
 
-    if (!pinOk) {
-      return res.status(400).json({ success: false, message: 'Invalid transaction PIN' });
-    }
+//     if (!pinOk) {
+//       return res.status(400).json({ success: false, message: 'Invalid transaction PIN' });
+//     }
 
-    // Self-heal: migrate plaintext PINs to bcrypt on successful verify
-    if (needsMigration) {
-      const hashed = await bcrypt.hash(String(pin), 10);
-      await userRef.update({ transferPasscode: hashed });
-      console.log(`Migrated plaintext PIN to bcrypt for ${userId}`);
-    }
+//     // Self-heal: migrate plaintext PINs to bcrypt on successful verify
+//     if (needsMigration) {
+//       const hashed = await bcrypt.hash(String(pin), 10);
+//       await userRef.update({ transferPasscode: hashed });
+//       console.log(`Migrated plaintext PIN to bcrypt for ${userId}`);
+//     }
 
-    // ── Resolve Xpress customerId from DB only (never from body) ──
-    const xpressCustomerId =
-      cardData.xpress?.customerId ||
-      cardData.xpressWallet?.customerId ||
-      userData?.xpress?.customerId ||
-      userData?.xpressWallet?.customerId;
+//     // ── Resolve Xpress customerId from DB only (never from body) ──
+//     const xpressCustomerId =
+//       cardData.xpress?.customerId ||
+//       cardData.xpressWallet?.customerId ||
+//       userData?.xpress?.customerId ||
+//       userData?.xpressWallet?.customerId;
 
-    if (!xpressCustomerId) {
-      return res.status(400).json({ success: false, message: 'User does not have an Xpress wallet' });
-    }
+//     if (!xpressCustomerId) {
+//       return res.status(400).json({ success: false, message: 'User does not have an Xpress wallet' });
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 5. VERIFY BALANCE FROM XPRESS
-    // ─────────────────────────────────────────────────────
-    let xpressWallet;
-    try {
-      const walletResponse = await axios.get(
-        `${process.env.XPRESS_BASE_URL}/wallet/customer`,
-        {
-          params: { customerId: xpressCustomerId },
-          headers: {
-            Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          timeout: 20000,
-        },
-      );
-      xpressWallet = walletResponse.data?.wallet;
-      if (!xpressWallet) {
-        return res.status(400).json({ success: false, message: 'Unable to fetch Xpress wallet details' });
-      }
-    } catch (walletError) {
-      console.error('XPRESS WALLET FETCH ERROR:', walletError.response?.data || walletError.message);
-      return res.status(400).json({ success: false, message: 'Unable to verify Xpress wallet balance' });
-    }
+//     // ─────────────────────────────────────────────────────
+//     // 5. VERIFY BALANCE FROM XPRESS
+//     // ─────────────────────────────────────────────────────
+//     let xpressWallet;
+//     try {
+//       const walletResponse = await axios.get(
+//         `${process.env.XPRESS_BASE_URL}/wallet/customer`,
+//         {
+//           params: { customerId: xpressCustomerId },
+//           headers: {
+//             Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+//             'Content-Type': 'application/json',
+//           },
+//           timeout: 20000,
+//         },
+//       );
+//       xpressWallet = walletResponse.data?.wallet;
+//       if (!xpressWallet) {
+//         return res.status(400).json({ success: false, message: 'Unable to fetch Xpress wallet details' });
+//       }
+//     } catch (walletError) {
+//       console.error('XPRESS WALLET FETCH ERROR:', walletError.response?.data || walletError.message);
+//       return res.status(400).json({ success: false, message: 'Unable to verify Xpress wallet balance' });
+//     }
 
-    const xpressAvailableBalance = Number(xpressWallet.availableBalance || 0);
-    if (xpressAvailableBalance < amount) {
-      return res.status(400).json({
-        success: false,
-        message: 'Insufficient balance',
-        available: xpressAvailableBalance,
-      });
-    }
+//     const xpressAvailableBalance = Number(xpressWallet.availableBalance || 0);
+//     if (xpressAvailableBalance < amount) {
+//       return res.status(400).json({
+//         success: false,
+//         message: 'Insufficient balance',
+//         available: xpressAvailableBalance,
+//       });
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 6. CALL XPRESS BANK TRANSFER
-    // ─────────────────────────────────────────────────────
-    let transferData;
-    try {
-      const response = await axios.post(
-        `${process.env.XPRESS_BASE_URL}/transfer/bank/customer`,
-        {
-          amount,
-          sortCode: bankCode,
-          accountNumber,
-          accountName,
-          narration: narration || 'Bank withdrawal',
-          customerId: xpressCustomerId,
-          metadata: {
-            firebaseUserId: userId,
-            cardId,
-            reference,
-            purpose: 'bank_withdrawal',
-          },
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          timeout: 20000,
-        },
-      );
+//     // ─────────────────────────────────────────────────────
+//     // 6. CALL XPRESS BANK TRANSFER
+//     // ─────────────────────────────────────────────────────
+//     let transferData;
+//     try {
+//       const response = await axios.post(
+//         `${process.env.XPRESS_BASE_URL}/transfer/bank/customer`,
+//         {
+//           amount,
+//           sortCode: bankCode,
+//           accountNumber,
+//           accountName,
+//           narration: narration || 'Bank withdrawal',
+//           customerId: xpressCustomerId,
+//           metadata: {
+//             firebaseUserId: userId,
+//             cardId,
+//             reference,
+//             purpose: 'bank_withdrawal',
+//           },
+//         },
+//         {
+//           headers: {
+//             Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+//             'Content-Type': 'application/json',
+//           },
+//           timeout: 20000,
+//         },
+//       );
 
-      transferData = response.data;
-      if (!transferData || transferData.status === false) {
-        throw new Error(transferData?.message || 'Bank transfer failed');
-      }
-    } catch (xpressError) {
-      console.error('XPRESS BANK TRANSFER ERROR:', xpressError.response?.data || xpressError.message);
+//       transferData = response.data;
+//       if (!transferData || transferData.status === false) {
+//         throw new Error(transferData?.message || 'Bank transfer failed');
+//       }
+//     } catch (xpressError) {
+//       console.error('XPRESS BANK TRANSFER ERROR:', xpressError.response?.data || xpressError.message);
 
-      await withdrawalRef.set({
-        userId,
-        cardId,
-        cardType,
-        provider: 'xpress',
-        xpressCustomerId,
-        amount,
-        bankCode,
-        sortCode: bankCode,
-        accountNumber,
-        accountName,
-        narration: narration || 'Bank withdrawal',
-        status: 'failed',
-        failureReason: xpressError.response?.data || xpressError.message,
-        reference,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-        failedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+//       await withdrawalRef.set({
+//         userId,
+//         cardId,
+//         cardType,
+//         provider: 'xpress',
+//         xpressCustomerId,
+//         amount,
+//         bankCode,
+//         sortCode: bankCode,
+//         accountNumber,
+//         accountName,
+//         narration: narration || 'Bank withdrawal',
+//         status: 'failed',
+//         failureReason: xpressError.response?.data || xpressError.message,
+//         reference,
+//         createdAt: admin.firestore.FieldValue.serverTimestamp(),
+//         failedAt: admin.firestore.FieldValue.serverTimestamp(),
+//       });
 
-      return res.status(400).json({
-        success: false,
-        message: xpressError.response?.data?.message || 'Bank transfer failed',
-        reference,
-      });
-    }
+//       return res.status(400).json({
+//         success: false,
+//         message: xpressError.response?.data?.message || 'Bank transfer failed',
+//         reference,
+//       });
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 7. XPRESS SUCCEEDED → UPDATE FIRESTORE
-    // ─────────────────────────────────────────────────────
-    const xpressReference =
-      transferData?.transfer?.reference ||
-      transferData?.reference ||
-      transferData?.transactionReference ||
-      reference;
+//     // ─────────────────────────────────────────────────────
+//     // 7. XPRESS SUCCEEDED → UPDATE FIRESTORE
+//     // ─────────────────────────────────────────────────────
+//     const xpressReference =
+//       transferData?.transfer?.reference ||
+//       transferData?.reference ||
+//       transferData?.transactionReference ||
+//       reference;
 
-    let newXpressBalance = xpressAvailableBalance - amount;
-    try {
-      const freshWalletResponse = await axios.get(
-        `${process.env.XPRESS_BASE_URL}/wallet/customer`,
-        {
-          params: { customerId: xpressCustomerId },
-          headers: { Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}` },
-          timeout: 20000,
-        },
-      );
-      if (freshWalletResponse.data?.wallet?.availableBalance !== undefined) {
-        newXpressBalance = Number(freshWalletResponse.data.wallet.availableBalance);
-      }
-    } catch (refreshError) {
-      console.warn('Could not refresh balance after withdrawal:', refreshError.message);
-    }
+//     let newXpressBalance = xpressAvailableBalance - amount;
+//     try {
+//       const freshWalletResponse = await axios.get(
+//         `${process.env.XPRESS_BASE_URL}/wallet/customer`,
+//         {
+//           params: { customerId: xpressCustomerId },
+//           headers: { Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}` },
+//           timeout: 20000,
+//         },
+//       );
+//       if (freshWalletResponse.data?.wallet?.availableBalance !== undefined) {
+//         newXpressBalance = Number(freshWalletResponse.data.wallet.availableBalance);
+//       }
+//     } catch (refreshError) {
+//       console.warn('Could not refresh balance after withdrawal:', refreshError.message);
+//     }
 
-    const oldBalance = xpressAvailableBalance;
-    const batch = db.batch();
+//     const oldBalance = xpressAvailableBalance;
+//     const batch = db.batch();
 
-    // Cached balance on wallet card
-    batch.set(
-      cardRef,
-      { balance: newXpressBalance, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
-      { merge: true },
-    );
+//     // Cached balance on wallet card
+//     batch.set(
+//       cardRef,
+//       { balance: newXpressBalance, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
+//       { merge: true },
+//     );
 
-    // Global withdrawal record
-    batch.set(withdrawalRef, {
-      userId,
-      cardId,
-      cardType,
-      provider: 'xpress',
-      xpressCustomerId,
-      xpressReference,
-      amount,
-      balanceBefore: oldBalance,
-      balanceAfter: newXpressBalance,
-      bankCode,
-      sortCode: bankCode,
-      accountNumber,
-      accountName,
-      narration: narration || 'Bank withdrawal',
-      status: 'success',
-      xpressData: transferData,
-      reference,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      completedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+//     // Global withdrawal record
+//     batch.set(withdrawalRef, {
+//       userId,
+//       cardId,
+//       cardType,
+//       provider: 'xpress',
+//       xpressCustomerId,
+//       xpressReference,
+//       amount,
+//       balanceBefore: oldBalance,
+//       balanceAfter: newXpressBalance,
+//       bankCode,
+//       sortCode: bankCode,
+//       accountNumber,
+//       accountName,
+//       narration: narration || 'Bank withdrawal',
+//       status: 'success',
+//       xpressData: transferData,
+//       reference,
+//       createdAt: admin.firestore.FieldValue.serverTimestamp(),
+//       completedAt: admin.firestore.FieldValue.serverTimestamp(),
+//     });
 
-    // User-scoped withdrawal
-    batch.set(userRef.collection('withdrawal').doc(reference), {
-      userId,
-      cardId,
-      cardType,
-      provider: 'xpress',
-      xpressCustomerId,
-      xpressReference,
-      amount,
-      balanceBefore: oldBalance,
-      balanceAfter: newXpressBalance,
-      bankCode,
-      sortCode: bankCode,
-      accountNumber,
-      accountName,
-      narration: narration || 'Bank withdrawal',
-      status: 'success',
-      reference,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      completedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+//     // User-scoped withdrawal
+//     batch.set(userRef.collection('withdrawal').doc(reference), {
+//       userId,
+//       cardId,
+//       cardType,
+//       provider: 'xpress',
+//       xpressCustomerId,
+//       xpressReference,
+//       amount,
+//       balanceBefore: oldBalance,
+//       balanceAfter: newXpressBalance,
+//       bankCode,
+//       sortCode: bankCode,
+//       accountNumber,
+//       accountName,
+//       narration: narration || 'Bank withdrawal',
+//       status: 'success',
+//       reference,
+//       createdAt: admin.firestore.FieldValue.serverTimestamp(),
+//       completedAt: admin.firestore.FieldValue.serverTimestamp(),
+//     });
 
-    // User transaction history
-    batch.set(userRef.collection('Transactions').doc(reference), {
-      type: 'Withdrawal',
-      status: 'TransferToBank',
-      paymentMethod: 'Bank transfer',
-      paymentstatus: 'success',
-      provider: 'xpress',
-      category: 'CUSTOMER_BANK_TRANSFER',
-      amount,
-      balance: newXpressBalance,
-      balanceBefore: oldBalance,
-      cardNumber: cardId,
-      cardType,
-      xpressCustomerId,
-      xpressReference,
-      bankCode,
-      accountNumber,
-      firstname: accountName,      // 👈 was 'firstname: accountName'
-      narration: narration || 'Bank withdrawal',
-      transactionNo: reference,
-      date: admin.firestore.FieldValue.serverTimestamp(),
-    });
+//     // User transaction history
+//     batch.set(userRef.collection('Transactions').doc(reference), {
+//       type: 'Withdrawal',
+//       status: 'TransferToBank',
+//       paymentMethod: 'Bank transfer',
+//       paymentstatus: 'success',
+//       provider: 'xpress',
+//       category: 'CUSTOMER_BANK_TRANSFER',
+//       amount,
+//       balance: newXpressBalance,
+//       balanceBefore: oldBalance,
+//       cardNumber: cardId,
+//       cardType,
+//       xpressCustomerId,
+//       xpressReference,
+//       bankCode,
+//       accountNumber,
+//       firstname: accountName,      // 👈 was 'firstname: accountName'
+//       narration: narration || 'Bank withdrawal',
+//       transactionNo: reference,
+//       date: admin.firestore.FieldValue.serverTimestamp(),
+//     });
 
-    // Global transaction log
-    batch.set(db.collection('AllTransaction').doc(reference), {
-      userId,
-      cardId,
-      cardType,
-      provider: 'xpress',
-      category: 'CUSTOMER_BANK_TRANSFER',
-      type: 'Withdrawal',
-      amount,
-      bankCode,
-      accountNumber,
-      accountName,
-      reference,
-      xpressReference,
-      status: 'success',
-      xpressData: transferData,
-      date: admin.firestore.FieldValue.serverTimestamp(),
-    });
+//     // Global transaction log
+//     batch.set(db.collection('AllTransaction').doc(reference), {
+//       userId,
+//       cardId,
+//       cardType,
+//       provider: 'xpress',
+//       category: 'CUSTOMER_BANK_TRANSFER',
+//       type: 'Withdrawal',
+//       amount,
+//       bankCode,
+//       accountNumber,
+//       accountName,
+//       reference,
+//       xpressReference,
+//       status: 'success',
+//       xpressData: transferData,
+//       date: admin.firestore.FieldValue.serverTimestamp(),
+//     });
 
-    // Ledger
-    batch.set(db.collection('TransfrLedger').doc(reference), {
-      reference,
-      type: 'xpress_wallet_to_bank',
-      amount,
-      userId,
-      cardId,
-      xpressCustomerId,
-      xpressReference,
-      source: 'xpress_wallet',
-      destination: 'bank_account',
-      bankCode,
-      accountNumber,
-      accountName,
-      balanceBefore: oldBalance,
-      balanceAfter: newXpressBalance,
-      status: 'success',
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+//     // Ledger
+//     batch.set(db.collection('TransfrLedger').doc(reference), {
+//       reference,
+//       type: 'xpress_wallet_to_bank',
+//       amount,
+//       userId,
+//       cardId,
+//       xpressCustomerId,
+//       xpressReference,
+//       source: 'xpress_wallet',
+//       destination: 'bank_account',
+//       bankCode,
+//       accountNumber,
+//       accountName,
+//       balanceBefore: oldBalance,
+//       balanceAfter: newXpressBalance,
+//       status: 'success',
+//       createdAt: admin.firestore.FieldValue.serverTimestamp(),
+//     });
 
-    // Notification flag
-    batch.set(userRef, { notification: true }, { merge: true });
+//     // Notification flag
+//     batch.set(userRef, { notification: true }, { merge: true });
 
-    await batch.commit();
+//     await batch.commit();
 
-    // ─────────────────────────────────────────────────────
-    // 8. PUSH NOTIFICATION — token from DB, not body
-    // ─────────────────────────────────────────────────────
-    const fcmToken = userData?.fcm;
-    if (fcmToken) {
-      try {
-        await messaging.send({
-          token: fcmToken,
-          notification: {
-            title: 'Withdrawal Successful 💸',
-            body: `₦${amount.toLocaleString()} sent to ${accountName}`,
-          },
-          data: { type: 'withdrawal', reference, amount: amount.toString() },
-        });
-      } catch (pushError) {
-        console.error('Push notification failed:', pushError);
-      }
-    }
+//     // ─────────────────────────────────────────────────────
+//     // 8. PUSH NOTIFICATION — token from DB, not body
+//     // ─────────────────────────────────────────────────────
+//     const fcmToken = userData?.fcm;
+//     if (fcmToken) {
+//       try {
+//         await messaging.send({
+//           token: fcmToken,
+//           notification: {
+//             title: 'Withdrawal Successful 💸',
+//             body: `₦${amount.toLocaleString()} sent to ${accountName}`,
+//           },
+//           data: { type: 'withdrawal', reference, amount: amount.toString() },
+//         });
+//       } catch (pushError) {
+//         console.error('Push notification failed:', pushError);
+//       }
+//     }
 
-    // ─────────────────────────────────────────────────────
-    // 9. SUCCESS
-    // ─────────────────────────────────────────────────────
-    return res.json({
-      success: true,
-      message: 'Bank transfer initiated successfully',
-      data: {
-        reference,
-        xpressReference,
-        amount,
-        accountNumber,
-        accountName,
-        bankCode,
-        status: 'success',
-        newBalance: newXpressBalance,
-        xpress: transferData,
-      },
-    });
+//     // ─────────────────────────────────────────────────────
+//     // 9. SUCCESS
+//     // ─────────────────────────────────────────────────────
+//     return res.json({
+//       success: true,
+//       message: 'Bank transfer initiated successfully',
+//       data: {
+//         reference,
+//         xpressReference,
+//         amount,
+//         accountNumber,
+//         accountName,
+//         bankCode,
+//         status: 'success',
+//         newBalance: newXpressBalance,
+//         xpress: transferData,
+//       },
+//     });
 
-  } catch (error) {
-    console.error('Bank Withdrawal Error:', error);
-    return res.status(error.response?.status || 500).json({
-      success: false,
-      message: error.response?.data?.message || error.message || 'Bank transfer failed',
-    });
-  }
-});
+//   } catch (error) {
+//     console.error('Bank Withdrawal Error:', error);
+//     return res.status(error.response?.status || 500).json({
+//       success: false,
+//       message: error.response?.data?.message || error.message || 'Bank transfer failed',
+//     });
+//   }
+// });
 
 // app.post('/api/register', async (req, res) => {
 //   try {
@@ -3684,6 +3684,613 @@ app.post('/bank-withdrawal', async (req, res) => {
 // });
 
 
+
+app.post('/bank-withdrawal', async (req, res) => {
+  // ─────────────────────────────────────────────────────
+  // 🔒 AUTH
+  // ─────────────────────────────────────────────────────
+  let userId;
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ')) {
+      return res.status(401).json({ success: false, message: 'No token provided' });
+    }
+    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+    userId = decoded.phone_number || decoded.uid;
+    if (!userId) {
+      return res.status(400).json({ success: false, message: 'No phone in token' });
+    }
+  } catch {
+    return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+  }
+
+  let {
+    cardId,
+    cardType,
+    amount,
+    bankCode,
+    accountNumber,
+    accountName,
+    pin,
+    narration,
+    transactionNo,
+  } = req.body;
+
+  cardType = cardType || 'wallet'; // ✅ prevents Firestore undefined-field batch failure
+  amount = Number(amount);
+
+  // ─────────────────────────────────────────────────────
+  // 1. VALIDATION
+  // ─────────────────────────────────────────────────────
+  if (!cardId || !amount || !bankCode || !accountNumber || !accountName || !pin || !transactionNo) {
+    return res.status(400).json({ success: false, message: 'Missing required fields' });
+  }
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
+    return res.status(400).json({ success: false, message: 'Invalid amount' });
+  }
+  if (!/^\d{10}$/.test(accountNumber)) {
+    return res.status(400).json({ success: false, message: 'Account number must be 10 digits' });
+  }
+  if (typeof bankCode !== 'string' || !/^\d{3,6}$/.test(bankCode)) {
+    return res.status(400).json({ success: false, message: 'Invalid bank code' });
+  }
+  if (typeof transactionNo !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(transactionNo)) {
+    return res.status(400).json({ success: false, message: 'Invalid transactionNo' });
+  }
+  if (typeof cardId !== 'string' || cardId.length < 4 || cardId.length > 64) {
+    return res.status(400).json({ success: false, message: 'Invalid cardId' });
+  }
+  if (accountName.length > 100) {
+    return res.status(400).json({ success: false, message: 'Account name too long' });
+  }
+
+  const reference = transactionNo;
+
+  const userRef = db.collection('users').doc(userId);
+  const cardRef = userRef.collection('Cards').doc(cardId);
+  const withdrawalRef = db.collection('withdrawal').doc(reference);
+
+  try {
+    // ─────────────────────────────────────────────────────
+    // 2. QUICK DUPLICATE / PENDING CHECK
+    // ─────────────────────────────────────────────────────
+    const existing = await withdrawalRef.get();
+    if (existing.exists) {
+      const st = existing.data().status;
+      if (st === 'success' || st === 'processing') {
+        return res.status(400).json({ success: false, message: 'Duplicate transaction' });
+      }
+      if (st === 'pending_confirmation') {
+        return res.status(202).json({
+          success: false,
+          pending: true,
+          message: 'Transaction pending confirmation. Do not retry.',
+          reference,
+        });
+      }
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 3. VERIFY USER + CARD + PIN
+    // ─────────────────────────────────────────────────────
+    const [userDoc, cardDoc] = await Promise.all([userRef.get(), cardRef.get()]);
+
+    if (!userDoc.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+    if (!cardDoc.exists) {
+      return res.status(404).json({ success: false, message: 'Wallet not found' });
+    }
+
+    const userData = userDoc.data();
+    const cardData = cardDoc.data();
+
+    const storedPasscode = userData.transferPasscode;
+    if (!storedPasscode) {
+      return res.status(400).json({ success: false, message: 'No PIN set on account' });
+    }
+
+    let pinOk;
+    let needsMigration = false;
+    if (storedPasscode.startsWith('$2')) {
+      pinOk = await bcrypt.compare(String(pin), storedPasscode);
+    } else {
+      pinOk = String(pin) === String(storedPasscode);
+      needsMigration = pinOk;
+    }
+
+    if (!pinOk) {
+      return res.status(400).json({ success: false, message: 'Invalid transaction PIN' });
+    }
+
+    if (needsMigration) {
+      const hashed = await bcrypt.hash(String(pin), 10);
+      await userRef.update({ transferPasscode: hashed });
+      console.log(`Migrated plaintext PIN to bcrypt for ${userId}`);
+    }
+
+    const xpressCustomerId =
+      cardData.xpress?.customerId ||
+      cardData.xpressWallet?.customerId ||
+      userData?.xpress?.customerId ||
+      userData?.xpressWallet?.customerId;
+
+    if (!xpressCustomerId) {
+      return res.status(400).json({ success: false, message: 'User does not have an Xpress wallet' });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 4. VERIFY BALANCE FROM XPRESS
+    // ─────────────────────────────────────────────────────
+    let xpressWallet;
+    try {
+      const walletResponse = await axios.get(
+        `${process.env.XPRESS_BASE_URL}/wallet/customer`,
+        {
+          params: { customerId: xpressCustomerId },
+          headers: {
+            Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          timeout: 20000,
+        },
+      );
+      xpressWallet = walletResponse.data?.wallet;
+      if (!xpressWallet) {
+        return res.status(400).json({ success: false, message: 'Unable to fetch Xpress wallet details' });
+      }
+    } catch (walletError) {
+      console.error('XPRESS WALLET FETCH ERROR:', walletError.response?.data || walletError.message);
+      return res.status(400).json({ success: false, message: 'Unable to verify Xpress wallet balance' });
+    }
+
+    const xpressAvailableBalance = Number(xpressWallet.availableBalance || 0);
+    if (xpressAvailableBalance < amount) {
+      return res.status(400).json({
+        success: false,
+        message: 'Insufficient balance',
+        available: xpressAvailableBalance,
+      });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // HELPERS: success detection + reconciliation
+    // ─────────────────────────────────────────────────────
+    const isSuccessPayload = (d) => {
+      if (!d || typeof d !== 'object') return false;
+      if (d.status === false || d.success === false) return false;
+
+      const raw = d.status ?? d.transfer?.status ?? d.data?.status ?? d.success;
+      const s = String(raw ?? '').toLowerCase();
+
+      if (['false', 'failed', 'error'].includes(s)) return false;
+      if (['success', 'successful', 'completed', 'processed', 'pending', 'processing', 'true'].includes(s)) {
+        return true;
+      }
+
+      if (d.transfer?.reference || d.reference || d.transactionReference) return true;
+      return d.status === true || d.success === true;
+    };
+
+    // Best-effort lookup if the POST response was lost/timed out or ambiguous
+    const reconcileTransfer = async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          for (let p = 1; p <= 3; p++) {
+            const r = await axios.get(
+              `${process.env.XPRESS_BASE_URL}/transaction/customer`,
+              {
+                params: { customerId: xpressCustomerId, page: p, perPage: 50 },
+                headers: { Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}` },
+                timeout: 20000,
+              },
+            );
+
+            const txs = r.data?.transactions || [];
+            if (!txs.length) break;
+
+            const match = txs.find((t) => {
+              const st = String(t.status || '').toLowerCase();
+              if (['failed', 'reversed', 'cancelled'].includes(st)) return false;
+
+              const refMatch =
+                t.reference === reference ||
+                t.metadata?.reference === reference ||
+                t.transactionReference === reference;
+
+              const amtMatch = Number(t.amount) === amount;
+              const acctMatch =
+                t.metadata?.accountNumber === accountNumber ||
+                t.accountNumber === accountNumber ||
+                t.metadata?.beneficiaryAccountNumber === accountNumber;
+
+              return refMatch || (amtMatch && acctMatch);
+            });
+
+            if (match) return match;
+          }
+        } catch (e) {
+          console.warn('Xpress reconcile attempt failed:', e.message);
+        }
+
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 1500));
+      }
+      return null;
+    };
+
+    // ─────────────────────────────────────────────────────
+    // 5. RESERVE REFERENCE AS "processing" BEFORE CALLING XPRESS
+    //    (prevents double-send if client retries after timeout)
+    // ─────────────────────────────────────────────────────
+    try {
+      await db.runTransaction(async (t) => {
+        const snap = await t.get(withdrawalRef);
+        if (snap.exists) {
+          const st = snap.data().status;
+          if (st === 'success' || st === 'processing') {
+            const e = new Error('Duplicate transaction');
+            e.code = 'DUPLICATE';
+            throw e;
+          }
+          if (st === 'pending_confirmation') {
+            const e = new Error('Transaction pending confirmation');
+            e.code = 'PENDING';
+            throw e;
+          }
+        }
+
+        t.set(
+          withdrawalRef,
+          {
+            userId,
+            cardId,
+            cardType,
+            provider: 'xpress',
+            xpressCustomerId,
+            amount,
+            bankCode,
+            sortCode: bankCode,
+            accountNumber,
+            accountName,
+            narration: narration || 'Bank withdrawal',
+            status: 'processing',
+            reference,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true },
+        );
+      });
+    } catch (reserveErr) {
+      if (reserveErr.code === 'DUPLICATE') {
+        return res.status(400).json({ success: false, message: 'Duplicate transaction' });
+      }
+      if (reserveErr.code === 'PENDING') {
+        return res.status(202).json({
+          success: false,
+          pending: true,
+          message: 'Transaction pending confirmation. Do not retry.',
+          reference,
+        });
+      }
+      throw reserveErr;
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 6. CALL XPRESS BANK TRANSFER
+    // ─────────────────────────────────────────────────────
+    let transferData = null;
+
+    try {
+      const response = await axios.post(
+        `${process.env.XPRESS_BASE_URL}/transfer/bank/customer`,
+        {
+          amount,
+          sortCode: bankCode,
+          accountNumber,
+          accountName,
+          narration: narration || 'Bank withdrawal',
+          customerId: xpressCustomerId,
+          metadata: {
+            firebaseUserId: userId,
+            cardId,
+            reference,
+            purpose: 'bank_withdrawal',
+          },
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          timeout: 90000, // ✅ increased from 20s
+        },
+      );
+
+      transferData = response.data;
+
+      if (!isSuccessPayload(transferData)) {
+        const err = new Error(transferData?.message || 'Bank transfer failed');
+        err.xpressPayload = transferData;
+        throw err;
+      }
+    } catch (xpressError) {
+      const payload = xpressError.response?.data || xpressError.xpressPayload;
+      console.error('XPRESS BANK TRANSFER ERROR:', payload || xpressError.message);
+
+      // Do not blindly mark failed: Xpress may have processed the transfer
+      const found = await reconcileTransfer();
+
+      if (found) {
+        transferData = found;
+      } else {
+        const status = xpressError.response?.status;
+        const definitiveRejection = status >= 400 && status < 500;
+
+        if (definitiveRejection) {
+          await withdrawalRef.set(
+            {
+              status: 'failed',
+              failureReason: payload || xpressError.message,
+              failedAt: admin.firestore.FieldValue.serverTimestamp(),
+            },
+            { merge: true },
+          );
+
+          return res.status(400).json({
+            success: false,
+            message: payload?.message || 'Bank transfer failed',
+            reference,
+          });
+        }
+
+        // Timeout / 5xx / network → ambiguous. Mark pending, do NOT say failed.
+        await withdrawalRef.set(
+          {
+            status: 'pending_confirmation',
+            failureReason: payload || xpressError.message,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true },
+        );
+
+        return res.status(202).json({
+          success: false,
+          pending: true,
+          message: 'Transfer is pending confirmation. Do not retry.',
+          reference,
+        });
+      }
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 7. XPRESS SUCCEEDED → PREPARE FIRESTORE SUCCESS WRITES
+    // ─────────────────────────────────────────────────────
+    const xpressReference =
+      transferData?.transfer?.reference ||
+      transferData?.reference ||
+      transferData?.transactionReference ||
+      reference;
+
+    let newXpressBalance = xpressAvailableBalance - amount;
+    try {
+      const freshWalletResponse = await axios.get(
+        `${process.env.XPRESS_BASE_URL}/wallet/customer`,
+        {
+          params: { customerId: xpressCustomerId },
+          headers: { Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}` },
+          timeout: 20000,
+        },
+      );
+      if (freshWalletResponse.data?.wallet?.availableBalance !== undefined) {
+        newXpressBalance = Number(freshWalletResponse.data.wallet.availableBalance);
+      }
+    } catch (refreshError) {
+      console.warn('Could not refresh balance after withdrawal:', refreshError.message);
+    }
+
+    const oldBalance = xpressAvailableBalance;
+
+    // Fresh batch builder so retries don't reuse a committed/failed batch instance
+    const writeSuccessRecords = async () => {
+      const batch = db.batch();
+
+      batch.set(
+        cardRef,
+        { balance: newXpressBalance, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+
+      batch.set(withdrawalRef, {
+        userId,
+        cardId,
+        cardType,
+        provider: 'xpress',
+        xpressCustomerId,
+        xpressReference,
+        amount,
+        balanceBefore: oldBalance,
+        balanceAfter: newXpressBalance,
+        bankCode,
+        sortCode: bankCode,
+        accountNumber,
+        accountName,
+        narration: narration || 'Bank withdrawal',
+        status: 'success',
+        xpressData: transferData,
+        reference,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        completedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      batch.set(userRef.collection('withdrawal').doc(reference), {
+        userId,
+        cardId,
+        cardType,
+        provider: 'xpress',
+        xpressCustomerId,
+        xpressReference,
+        amount,
+        balanceBefore: oldBalance,
+        balanceAfter: newXpressBalance,
+        bankCode,
+        sortCode: bankCode,
+        accountNumber,
+        accountName,
+        narration: narration || 'Bank withdrawal',
+        status: 'success',
+        reference,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        completedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      batch.set(userRef.collection('Transactions').doc(reference), {
+        type: 'Withdrawal',
+        status: 'TransferToBank',
+        paymentMethod: 'Bank transfer',
+        paymentstatus: 'success',
+        provider: 'xpress',
+        category: 'CUSTOMER_BANK_TRANSFER',
+        amount,
+        balance: newXpressBalance,
+        balanceBefore: oldBalance,
+        cardNumber: cardId,
+        cardType,
+        xpressCustomerId,
+        xpressReference,
+        bankCode,
+        accountNumber,
+        firstname: accountName,
+        narration: narration || 'Bank withdrawal',
+        transactionNo: reference,
+        date: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      batch.set(db.collection('AllTransaction').doc(reference), {
+        userId,
+        cardId,
+        cardType,
+        provider: 'xpress',
+        category: 'CUSTOMER_BANK_TRANSFER',
+        type: 'Withdrawal',
+        amount,
+        bankCode,
+        accountNumber,
+        accountName,
+        reference,
+        xpressReference,
+        status: 'success',
+        xpressData: transferData,
+        date: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      batch.set(db.collection('TransfrLedger').doc(reference), {
+        reference,
+        type: 'xpress_wallet_to_bank',
+        amount,
+        userId,
+        cardId,
+        xpressCustomerId,
+        xpressReference,
+        source: 'xpress_wallet',
+        destination: 'bank_account',
+        bankCode,
+        accountNumber,
+        accountName,
+        balanceBefore: oldBalance,
+        balanceAfter: newXpressBalance,
+        status: 'success',
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      batch.set(userRef, { notification: true }, { merge: true });
+
+      await batch.commit();
+    };
+
+    // ─────────────────────────────────────────────────────
+    // 8. COMMIT FIRESTORE SUCCESS RECORDS (with retries)
+    // ─────────────────────────────────────────────────────
+    let committed = false;
+    let lastCommitErr = null;
+
+    for (let attempt = 1; attempt <= 3 && !committed; attempt++) {
+      try {
+        await writeSuccessRecords();
+        committed = true;
+      } catch (commitErr) {
+        lastCommitErr = commitErr;
+        console.error(`Firestore success write failed (attempt ${attempt}):`, commitErr);
+        if (attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
+    }
+
+    if (!committed) {
+      console.error('XPRESS TRANSFER SUCCEEDED BUT FIRESTORE UPDATE FAILED:', lastCommitErr);
+      // Money has already moved. Do NOT tell the client "Bank transfer failed"
+      // or they may retry and send again.
+      return res.status(200).json({
+        success: true,
+        synced: false,
+        warning: 'Transfer completed but app records could not be updated. Contact support with reference.',
+        data: {
+          reference,
+          xpressReference,
+          amount,
+          accountNumber,
+          accountName,
+          bankCode,
+          status: 'success',
+          newBalance: newXpressBalance,
+          xpress: transferData,
+        },
+      });
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 9. PUSH NOTIFICATION
+    // ─────────────────────────────────────────────────────
+    const fcmToken = userData?.fcm;
+    if (fcmToken) {
+      try {
+        await messaging.send({
+          token: fcmToken,
+          notification: {
+            title: 'Withdrawal Successful 💸',
+            body: `₦${amount.toLocaleString()} sent to ${accountName}`,
+          },
+          data: { type: 'withdrawal', reference, amount: amount.toString() },
+        });
+      } catch (pushError) {
+        console.error('Push notification failed:', pushError);
+      }
+    }
+
+    // ─────────────────────────────────────────────────────
+    // 10. SUCCESS
+    // ─────────────────────────────────────────────────────
+    return res.json({
+      success: true,
+      message: 'Bank transfer initiated successfully',
+      data: {
+        reference,
+        xpressReference,
+        amount,
+        accountNumber,
+        accountName,
+        bankCode,
+        status: 'success',
+        newBalance: newXpressBalance,
+        xpress: transferData,
+      },
+    });
+  } catch (error) {
+    console.error('Bank Withdrawal Error:', error);
+    return res.status(error.response?.status || 500).json({
+      success: false,
+      message: error.response?.data?.message || error.message || 'Bank transfer failed',
+    });
+  }
+});
 app.post('/api/register', async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
