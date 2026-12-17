@@ -2069,8 +2069,10 @@ app.post('/api/user/update-firstname', async (req, res) => {
 
     // 1. Update user profile
     await userRef.update({
-      firstname: firstnameChange,
-      'xpress.firstName': firstnameChange,
+        'cardName.firstname': firstnameChange,
+          firstname: firstnameChange,
+          ownerfirstname: firstnameChange,
+          'xpress.firstName': firstnameChange,
     });
 
     // 2. Audit log
@@ -2128,16 +2130,17 @@ app.post('/api/user/update-firstname', async (req, res) => {
 // UPDATE LAST NAME
 // ─────────────────────────────────────────────────────
 app.post('/api/user/update-lastname', async (req, res) => {
-  const phone = await getAuthPhone(req, res);
+
+    const phone = await getAuthPhone(req, res);
   if (!phone) return;
 
   const { lastnameChange, cardNm } = req.body;
 
   if (!lastnameChange || !lastnameChange.trim()) {
-    return res.status(400).json({ success: false, message: 'Last name is required' });
+    return res.status(400).json({ success: false, message: 'First name is required' });
   }
   if (lastnameChange.length > 100) {
-    return res.status(400).json({ success: false, message: 'Last name too long' });
+    return res.status(400).json({ success: false, message: 'First name too long' });
   }
 
   try {
@@ -2150,39 +2153,11 @@ app.post('/api/user/update-lastname', async (req, res) => {
     const userData = userDoc.data();
     const oldLastname = userData.lastname || '';
     const ts = admin.firestore.FieldValue.serverTimestamp();
-    const trimmed = lastnameChange.trim();
 
-    // ── Individual vs business ──
-    const isIndividual =
-      userData.accountType === 'individual' ||
-      userData.accountType === 'enìkan' ||
-      userData.accountType === 'daiɗaiku' ||
-      userData.accountType === 'otu onye';
-
-    // ── Build Xpress names ──
-    // For individuals: just replace lastName, keep existing firstName.
-    // For businesses: combine existing business first part + new lastname, then re-split
-    //                  so Xpress's firstName/lastName stay within its length limits.
-    let xpressFirstName =
-      userData?.xpress?.firstName || userData?.firstname || '';
-    let xpressLastName = trimmed;
-
-    if (!isIndividual) {
-      const combinedBizName = `${xpressFirstName} ${trimmed}`
-        .replace(/[^a-zA-Z\s]/g, '')
-        .trim();
-      const nameParts = combinedBizName.split(/\s+/);
-      if (nameParts.length > 1) {
-        xpressFirstName = nameParts[0];
-        xpressLastName = nameParts.slice(1).join(' ').substring(0, 45);
-      } else {
-        xpressFirstName = nameParts[0] || 'Business';
-        xpressLastName = 'Account';
-      }
-    }
-    const accountNameUpdate = `${xpressFirstName} ${xpressLastName}`.trim();
-
-    // ── Step 1: Update Xpress FIRST (abort if it fails) ──
+    // ── Sync to Xpress first (if user has a wallet) ──
+    // Only attempt after Firestore is confirmed valid.
+    // Do Xpress update BEFORE Firestore so we don't leave Firestore updated
+    // while Xpress is stale. If Xpress fails, we abort and tell the user.
     const xpressCustomerId =
       userData?.xpress?.customerId ||
       userData?.xpressWallet?.customerId;
@@ -2191,10 +2166,7 @@ app.post('/api/user/update-lastname', async (req, res) => {
       try {
         await axios.put(
           `${process.env.XPRESS_BASE_URL}/customer/${xpressCustomerId}`,
-          {
-            firstName: xpressFirstName,
-            lastName: xpressLastName,
-          },
+          { firstName: lastnameChange.trim() },
           {
             headers: {
               Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
@@ -2203,10 +2175,10 @@ app.post('/api/user/update-lastname', async (req, res) => {
             timeout: 25000,
           },
         );
-        console.log(`✅ Xpress lastName updated for ${phone}`);
+        console.log(`✅ Xpress firstName updated for ${phone}`);
       } catch (xpressError) {
         console.error(
-          'Xpress lastName update failed:',
+          'Xpress last name update failed:',
           xpressError.response?.data || xpressError.message,
         );
         return res.status(502).json({
@@ -2218,55 +2190,63 @@ app.post('/api/user/update-lastname', async (req, res) => {
       }
     }
 
-    // ── Step 2: Build Firestore updates ──
-    const userUpdates = { lastname: lastnameChange };
-    const cardUpdates = {
-      'cardName.lastname': lastnameChange,
-      lastname: lastnameChange,
-      ownerlastname: lastnameChange, // 👈 mirrors your ownerfirstname addition
-      'xpress.firstLast': lastnameChange,
-       
-    };
-
-    if (xpressCustomerId) {
-      userUpdates['xpress.firstName'] = xpressFirstName;
-      userUpdates['xpress.lastName'] = xpressLastName;
-      userUpdates['xpress.accountName'] = accountNameUpdate;
-
-      cardUpdates['xpress.firstName'] = xpressFirstName;
-      cardUpdates['xpress.lastName'] = xpressLastName;
-      cardUpdates['xpress.accountName'] = accountNameUpdate;
-    }
-
     // 1. Update user profile
-    await userRef.update(userUpdates);
+    await userRef.update({
+        'cardName.lastname': lastnameChange,
+          lastName: lastnameChange,
+          ownerlastname: lastnameChange,
+          'xpress.lastName': lastnameChange,
+    });
 
     // 2. Audit log
     await userRef.collection('ChangedInfo').add({
       lastnameupdateddate: ts,
-      lastnameupdated: `: changed last name from ${oldLastname} to ${lastnameChange}`,
+      firstnameupdated: `: changed first name from ${oldLastname} to ${lastnameChange}`,
     });
 
-    // 3. Update specific global card (cardNm)
+    // 3. Update specific global card by cardNm
     if (cardNm) {
-      await db.collection('Cards').doc(cardNm).set(cardUpdates, { merge: true });
+      const globalCardRef = db.collection('Cards').doc(cardNm);
+      await globalCardRef.set(
+        {
+           'cardName.lastname': lastnameChange,
+          lastName: lastnameChange,
+          ownerlastname: lastnameChange,
+          'xpress.lastName': lastnameChange,
+        },
+        { merge: true },
+      );
     }
 
-    // 4. Batch update all user cards + all global cards matching phone
+    // 4. Update all user cards + all global cards matching phone
     const [userCardsSnap, globalCardsSnap] = await Promise.all([
       userRef.collection('Cards').where('phonenumber', '==', phone).get(),
       db.collection('Cards').where('phonenumber', '==', phone).get(),
     ]);
 
     const batch = db.batch();
-    userCardsSnap.forEach(doc => batch.update(doc.ref, cardUpdates));
-    globalCardsSnap.forEach(doc => batch.update(doc.ref, cardUpdates));
+    userCardsSnap.forEach(doc => {
+      batch.update(doc.ref, {
+       'cardName.lastname': lastnameChange,
+          lastName: lastnameChange,
+          ownerlastname: lastnameChange,
+          'xpress.lastName': lastnameChange,
+      });
+    });
+    globalCardsSnap.forEach(doc => {
+      batch.update(doc.ref, {
+         'cardName.lastname': lastnameChange,
+          lastName: lastnameChange,
+          ownerlastname: lastnameChange,
+          'xpress.lastName': lastnameChange,
+      });
+    });
     await batch.commit();
 
-    return res.json({ success: true, message: 'Last name updated' });
+    return res.json({ success: true, message: 'First name updated' });
   } catch (error) {
-    console.error('updateLastname error:', error);
-    return res.status(500).json({ success: false, message: 'Failed to update last name' });
+    console.error('updateFirstname error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update first name' });
   }
 });
 
