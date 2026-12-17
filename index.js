@@ -1980,6 +1980,265 @@ const verifyToken = async (req, res, next) => {
   }
 };
 
+// ─────────────────────────────────────────────────────
+// Helper: extract verified phone from Firebase token
+// (Custom Token flow — uid === E.164 phone number)
+// ─────────────────────────────────────────────────────
+const getAuthPhone = async (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    res.status(401).json({ success: false, message: 'No token provided' });
+    return null;
+  }
+  try {
+    const decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+    const phone = decoded.phone_number || decoded.uid;
+    if (!phone) {
+      res.status(400).json({ success: false, message: 'No phone in token' });
+      return null;
+    }
+    return phone;
+  } catch {
+    res.status(401).json({ success: false, message: 'Invalid or expired token' });
+    return null;
+  }
+};
+
+// ─────────────────────────────────────────────────────
+// UPDATE FIRST NAME
+// ─────────────────────────────────────────────────────
+app.post('/api/user/update-firstname', async (req, res) => {
+  const phone = await getAuthPhone(req, res);
+  if (!phone) return;
+
+  const { firstnameChange, cardNm } = req.body;
+
+  if (!firstnameChange || !firstnameChange.trim()) {
+    return res.status(400).json({ success: false, message: 'First name is required' });
+  }
+  if (firstnameChange.length > 100) {
+    return res.status(400).json({ success: false, message: 'First name too long' });
+  }
+
+  try {
+    const userRef = db.collection('users').doc(phone);
+    const userDoc = await userRef.get();
+    if (!userDoc.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const oldFirstname = userDoc.data().firstname || '';
+    const ts = admin.firestore.FieldValue.serverTimestamp();
+
+    // 1. Update user profile
+    await userRef.update({ firstname: firstnameChange });
+
+    // 2. Audit log
+    await userRef.collection('ChangedInfo').add({
+      firstnameupdateddate: ts,
+      firstnameupdated: `: changed first name from ${oldFirstname} to ${firstnameChange}`,
+    });
+
+    // 3. Update specific global card by cardNm — dot notation preserves cardName.lastname
+    if (cardNm) {
+      const globalCardRef = db.collection('Cards').doc(cardNm);
+      await globalCardRef.set(
+        {
+          'cardName.firstname': firstnameChange,
+          firstname: firstnameChange,
+        },
+        { merge: true },
+      );
+    }
+
+    // 4. Update all user cards + all global cards matching phone
+    const [userCardsSnap, globalCardsSnap] = await Promise.all([
+      userRef.collection('Cards').where('phonenumber', '==', phone).get(),
+      db.collection('Cards').where('phonenumber', '==', phone).get(),
+    ]);
+
+    const batch = db.batch();
+    userCardsSnap.forEach(doc => {
+      batch.update(doc.ref, {
+        'cardName.firstname': firstnameChange,
+        firstname: firstnameChange,
+      });
+    });
+    globalCardsSnap.forEach(doc => {
+      batch.update(doc.ref, {
+        'cardName.firstname': firstnameChange,
+        firstname: firstnameChange,
+      });
+    });
+    await batch.commit();
+
+    return res.json({ success: true, message: 'First name updated' });
+  } catch (error) {
+    console.error('updateFirstname error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update first name' });
+  }
+});
+
+// ─────────────────────────────────────────────────────
+// UPDATE LAST NAME
+// ─────────────────────────────────────────────────────
+app.post('/api/user/update-lastname', async (req, res) => {
+  const phone = await getAuthPhone(req, res);
+  if (!phone) return;
+
+  const { lastnameChange, cardNm } = req.body;
+
+  if (!lastnameChange || !lastnameChange.trim()) {
+    return res.status(400).json({ success: false, message: 'Last name is required' });
+  }
+  if (lastnameChange.length > 100) {
+    return res.status(400).json({ success: false, message: 'Last name too long' });
+  }
+
+  try {
+    const userRef = db.collection('users').doc(phone);
+    const userDoc = await userRef.get();
+    if (!userDoc.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const oldLastname = userDoc.data().lastname || '';
+    const ts = admin.firestore.FieldValue.serverTimestamp();
+
+    await userRef.update({ lastname: lastnameChange });
+
+    await userRef.collection('ChangedInfo').add({
+      lastnameupdateddate: ts,
+      lastnameupdated: `: changed last name from ${oldLastname} to ${lastnameChange}`,
+    });
+
+    if (cardNm) {
+      const globalCardRef = db.collection('Cards').doc(cardNm);
+      await globalCardRef.set(
+        {
+          'cardName.lastname': lastnameChange,
+          lastname: lastnameChange,
+        },
+        { merge: true },
+      );
+    }
+
+    const [userCardsSnap, globalCardsSnap] = await Promise.all([
+      userRef.collection('Cards').where('phonenumber', '==', phone).get(),
+      db.collection('Cards').where('phonenumber', '==', phone).get(),
+    ]);
+
+    const batch = db.batch();
+    userCardsSnap.forEach(doc => {
+      batch.update(doc.ref, {
+        'cardName.lastname': lastnameChange,
+        lastname: lastnameChange,
+      });
+    });
+    globalCardsSnap.forEach(doc => {
+      batch.update(doc.ref, {
+        'cardName.lastname': lastnameChange,
+        lastname: lastnameChange,
+      });
+    });
+    await batch.commit();
+
+    return res.json({ success: true, message: 'Last name updated' });
+  } catch (error) {
+    console.error('updateLastname error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update last name' });
+  }
+});
+
+// ─────────────────────────────────────────────────────
+// UPDATE EMAIL
+// ─────────────────────────────────────────────────────
+app.post('/api/user/update-email', async (req, res) => {
+  const phone = await getAuthPhone(req, res);
+  if (!phone) return;
+
+  const { emailChange } = req.body;
+
+  if (!emailChange || !/^\S+@\S+\.\S+$/.test(emailChange.trim())) {
+    return res.status(400).json({ success: false, message: 'Enter a valid email address' });
+  }
+
+  try {
+    const userRef = db.collection('users').doc(phone);
+    const userDoc = await userRef.get();
+    if (!userDoc.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const oldEmail = userDoc.data().email || '';
+    const ts = admin.firestore.FieldValue.serverTimestamp();
+
+    await userRef.update({ email: emailChange.trim() });
+
+    await userRef.collection('ChangedInfo').add({
+      email: `: changed email from ${oldEmail} to ${emailChange}`,
+      time: ts,
+    });
+
+    return res.json({ success: true, message: 'Email updated' });
+  } catch (error) {
+    console.error('updateEmail error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update email' });
+  }
+});
+
+// ─────────────────────────────────────────────────────
+// UPDATE GIVEAWAY CODE
+// ─────────────────────────────────────────────────────
+app.post('/api/user/update-giveaway-code', async (req, res) => {
+  const phone = await getAuthPhone(req, res);
+  if (!phone) return;
+
+  const { transfrCaresCode } = req.body;
+
+  if (!transfrCaresCode || !transfrCaresCode.trim()) {
+    return res.status(400).json({ success: false, message: 'Code is required' });
+  }
+
+  try {
+    const userRef = db.collection('users').doc(phone);
+    const userDoc = await userRef.get();
+    if (!userDoc.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    // 1. Update user doc
+    await userRef.set({ code: transfrCaresCode }, { merge: true });
+
+    // 2. Find user's vouchers + global vouchers with this phonenumber
+    const [userVouchersSnap, globalVouchersSnap] = await Promise.all([
+      userRef.collection('voucher').where('phonenumber', '==', phone).get(),
+      db.collection('voucher').where('phonenumber', '==', phone).get(),
+    ]);
+
+    // 3. Batch update all vouchers
+    const batch = db.batch();
+    userVouchersSnap.forEach(doc => {
+      batch.set(doc.ref, { code: transfrCaresCode }, { merge: true });
+    });
+    globalVouchersSnap.forEach(doc => {
+      batch.set(doc.ref, { code: transfrCaresCode }, { merge: true });
+    });
+
+    if (!userVouchersSnap.empty || !globalVouchersSnap.empty) {
+      await batch.commit();
+    }
+
+    return res.json({
+      success: true,
+      message: 'Giveaway code updated',
+      vouchersUpdated: userVouchersSnap.size + globalVouchersSnap.size,
+    });
+  } catch (error) {
+    console.error('updateCode error:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update giveaway code' });
+  }
+});
 
 // ── DELETE TRANSFR BENEFICIARY BY CARD NUMBER ──
 app.delete('/api/beneficiaries/transfr/card/:cardNumber', verifyToken, async (req, res) => {
