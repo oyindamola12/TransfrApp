@@ -2007,6 +2007,127 @@ const getAuthPhone = async (req, res) => {
 // ─────────────────────────────────────────────────────
 // UPDATE FIRST NAME
 // ─────────────────────────────────────────────────────
+// app.post('/api/user/update-firstname', async (req, res) => {
+//   const phone = await getAuthPhone(req, res);
+//   if (!phone) return;
+
+//   const { firstnameChange, cardNm } = req.body;
+
+//   if (!firstnameChange || !firstnameChange.trim()) {
+//     return res.status(400).json({ success: false, message: 'First name is required' });
+//   }
+//   if (firstnameChange.length > 100) {
+//     return res.status(400).json({ success: false, message: 'First name too long' });
+//   }
+
+//   try {
+//     const userRef = db.collection('users').doc(phone);
+//     const userDoc = await userRef.get();
+//     if (!userDoc.exists) {
+//       return res.status(404).json({ success: false, message: 'User not found' });
+//     }
+
+//     const userData = userDoc.data();
+//     const oldFirstname = userData.firstname || '';
+//     const ts = admin.firestore.FieldValue.serverTimestamp();
+
+//     // ── Sync to Xpress first (if user has a wallet) ──
+//     // Only attempt after Firestore is confirmed valid.
+//     // Do Xpress update BEFORE Firestore so we don't leave Firestore updated
+//     // while Xpress is stale. If Xpress fails, we abort and tell the user.
+//     const xpressCustomerId =
+//       userData?.xpress?.customerId ||
+//       userData?.xpressWallet?.customerId;
+
+//     if (xpressCustomerId) {
+//       try {
+//         await axios.put(
+//           `${process.env.XPRESS_BASE_URL}/customer/${xpressCustomerId}`,
+//           { firstName: firstnameChange.trim() },
+//           {
+//             headers: {
+//               Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
+//               'Content-Type': 'application/json',
+//             },
+//             timeout: 25000,
+//           },
+//         );
+//         console.log(`✅ Xpress firstName updated for ${phone}`);
+//       } catch (xpressError) {
+//         console.error(
+//           'Xpress firstName update failed:',
+//           xpressError.response?.data || xpressError.message,
+//         );
+//         return res.status(502).json({
+//           success: false,
+//           message:
+//             xpressError.response?.data?.message ||
+//             'Failed to update name on Xpress. Please try again.',
+//         });
+//       }
+//     }
+
+//     // 1. Update user profile
+//     await userRef.update({
+//         'cardName.firstname': firstnameChange,
+//           firstname: firstnameChange,
+//           ownerfirstname: firstnameChange,
+//           'xpress.firstName': firstnameChange,
+//     });
+
+//     // 2. Audit log
+//     await userRef.collection('ChangedInfo').add({
+//       firstnameupdateddate: ts,
+//       firstnameupdated: `: changed first name from ${oldFirstname} to ${firstnameChange}`,
+//     });
+
+//     // 3. Update specific global card by cardNm
+//     if (cardNm) {
+//       const globalCardRef = db.collection('Cards').doc(cardNm);
+//       await globalCardRef.set(
+//         {
+//           'cardName.firstname': firstnameChange,
+//           firstname: firstnameChange,
+//           ownerfirstname: firstnameChange,
+//           'xpress.firstName': firstnameChange,
+//         },
+//         { merge: true },
+//       );
+//     }
+
+//     // 4. Update all user cards + all global cards matching phone
+//     const [userCardsSnap, globalCardsSnap] = await Promise.all([
+//       userRef.collection('Cards').where('phonenumber', '==', phone).get(),
+//       db.collection('Cards').where('phonenumber', '==', phone).get(),
+//     ]);
+
+//     const batch = db.batch();
+//     userCardsSnap.forEach(doc => {
+//       batch.update(doc.ref, {
+//         'cardName.firstname': firstnameChange,
+//         firstname: firstnameChange,
+//         ownerfirstname: firstnameChange,
+//         'xpress.firstName': firstnameChange,
+//       });
+//     });
+//     globalCardsSnap.forEach(doc => {
+//       batch.update(doc.ref, {
+//         'cardName.firstname': firstnameChange,
+//         firstname: firstnameChange,
+//         ownerfirstname: firstnameChange,
+//         'xpress.firstName': firstnameChange,
+//       });
+//     });
+//     await batch.commit();
+
+//     return res.json({ success: true, message: 'First name updated' });
+//   } catch (error) {
+//     console.error('updateFirstname error:', error);
+//     return res.status(500).json({ success: false, message: 'Failed to update first name' });
+//   }
+// });
+
+
 app.post('/api/user/update-firstname', async (req, res) => {
   const phone = await getAuthPhone(req, res);
   if (!phone) return;
@@ -2016,7 +2137,8 @@ app.post('/api/user/update-firstname', async (req, res) => {
   if (!firstnameChange || !firstnameChange.trim()) {
     return res.status(400).json({ success: false, message: 'First name is required' });
   }
-  if (firstnameChange.length > 100) {
+  const trimmed = firstnameChange.trim();
+  if (trimmed.length > 100) {
     return res.status(400).json({ success: false, message: 'First name too long' });
   }
 
@@ -2031,19 +2153,80 @@ app.post('/api/user/update-firstname', async (req, res) => {
     const oldFirstname = userData.firstname || '';
     const ts = admin.firestore.FieldValue.serverTimestamp();
 
-    // ── Sync to Xpress first (if user has a wallet) ──
-    // Only attempt after Firestore is confirmed valid.
-    // Do Xpress update BEFORE Firestore so we don't leave Firestore updated
-    // while Xpress is stale. If Xpress fails, we abort and tell the user.
-    const xpressCustomerId =
-      userData?.xpress?.customerId ||
-      userData?.xpressWallet?.customerId;
+    // ── Individual vs business ──
+    const isIndividual =
+      userData.accountType === 'individual' ||
+      userData.accountType === 'enìkan' ||
+      userData.accountType === 'daiɗaiku' ||
+      userData.accountType === 'otu onye';
 
+    // ── Build Xpress name split (same logic as create-xpress-wallet) ──
+    let xpressFirstName = trimmed;
+    let xpressLastName =
+      userData?.xpress?.lastName ||
+      userData?.xpressWallet?.lastName ||
+      userData?.lastname ||
+      '';
+
+    if (!isIndividual) {
+      const cleanBizName = trimmed.replace(/[^a-zA-Z\s]/g, '').trim();
+      const nameParts = cleanBizName.split(/\s+/);
+      if (nameParts.length > 1) {
+        xpressFirstName = nameParts[0];
+        xpressLastName = nameParts.slice(1).join(' ').substring(0, 45);
+      } else {
+        xpressFirstName = nameParts[0] || 'Business';
+        xpressLastName = 'Account';
+      }
+    }
+    const accountNameUpdate = `${xpressFirstName} ${xpressLastName}`.trim();
+
+    const xpressCustomerId =
+      userData?.xpress?.customerId || userData?.xpressWallet?.customerId;
+
+    // ── Step 1: Sync Xpress FIRST (full payload) ──
     if (xpressCustomerId) {
       try {
+        // Fetch full current customer so we can resend required fields
+        let currentCustomer = {};
+        try {
+          const customerRes = await axios.get(
+            `${process.env.XPRESS_BASE_URL}/customer/${xpressCustomerId}`,
+            {
+              headers: { Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}` },
+              timeout: 25000,
+            },
+          );
+          currentCustomer = customerRes.data?.customer || customerRes.data?.data || {};
+        } catch (fetchErr) {
+          console.warn('Could not fetch Xpress customer for full payload:', fetchErr.message);
+        }
+
+        const xpress = userData.xpress || userData.xpressWallet || {};
+
+        // Build FULL payload — Xpress PUT requires the complete customer object
+        const xpressPayload = {
+          firstName: xpressFirstName,
+          lastName: xpressLastName,
+          bvn: currentCustomer.bvn || xpress.bvn || '',
+          dateOfBirth:
+            currentCustomer.dateOfBirth ||
+            xpress.dateOfBirth ||
+            userData.birthday ||
+            '',
+          phoneNumber:
+            currentCustomer.phoneNumber || xpress.phoneNumber || phone.replace(/^\+/, ''),
+          email: currentCustomer.email || xpress.email || userData.email || '',
+          address: currentCustomer.address || xpress.address || userData.address || '',
+          tier: currentCustomer.tier || xpress.tier || 'TIER_1',
+        };
+        if (currentCustomer.metadata) {
+          xpressPayload.metadata = currentCustomer.metadata;
+        }
+
         await axios.put(
           `${process.env.XPRESS_BASE_URL}/customer/${xpressCustomerId}`,
-          { firstName: firstnameChange.trim() },
+          xpressPayload,
           {
             headers: {
               Authorization: `Bearer ${process.env.PROVIDUS_SECRET_KEY}`,
@@ -2067,60 +2250,90 @@ app.post('/api/user/update-firstname', async (req, res) => {
       }
     }
 
-    // 1. Update user profile
-    await userRef.update({
-        'cardName.firstname': firstnameChange,
-          firstname: firstnameChange,
-          ownerfirstname: firstnameChange,
-          'xpress.firstName': firstnameChange,
-    });
-
-    // 2. Audit log
-    await userRef.collection('ChangedInfo').add({
-      firstnameupdateddate: ts,
-      firstnameupdated: `: changed first name from ${oldFirstname} to ${firstnameChange}`,
-    });
-
-    // 3. Update specific global card by cardNm
-    if (cardNm) {
-      const globalCardRef = db.collection('Cards').doc(cardNm);
-      await globalCardRef.set(
-        {
-          'cardName.firstname': firstnameChange,
-          firstname: firstnameChange,
-          ownerfirstname: firstnameChange,
-          'xpress.firstName': firstnameChange,
-        },
-        { merge: true },
-      );
+    // ── Step 2: Build Firestore update objects ──
+    // User doc — no cardName here (Cards only). xpress fields only if wallet exists.
+    const userUpdates = { firstname: trimmed, ownerfirstname: trimmed };
+    if (xpressCustomerId) {
+      userUpdates['xpress.firstName'] = xpressFirstName;
+      userUpdates['xpress.lastName'] = xpressLastName;
+      userUpdates['xpress.accountName'] = accountNameUpdate;
     }
 
-    // 4. Update all user cards + all global cards matching phone
-    const [userCardsSnap, globalCardsSnap] = await Promise.all([
+    // Cards — cardName is nested on Cards only
+    const cardUpdates = {
+      'cardName.firstname': trimmed,
+      firstname: trimmed,
+      ownerfirstname: trimmed,
+    };
+    if (xpressCustomerId) {
+      cardUpdates['xpress.firstName'] = xpressFirstName;
+      cardUpdates['xpress.lastName'] = xpressLastName;
+      cardUpdates['xpress.accountName'] = accountNameUpdate;
+    }
+
+    // Health / voucher / tickets / Applicants — simple firstname
+    const simpleUpdate = { firstname: trimmed };
+
+    // ── Step 3: Update user doc ──
+    await userRef.update(userUpdates);
+
+    // ── Step 4: Audit log ──
+    await userRef.collection('ChangedInfo').add({
+      firstnameupdateddate: ts,
+      firstnameupdated: `: changed first name from ${oldFirstname} to ${trimmed}`,
+    });
+
+    // ── Step 5: Update the specific global card (cardNm) ──
+    if (cardNm) {
+      await db.collection('Cards').doc(cardNm).set(cardUpdates, { merge: true });
+    }
+
+    // ── Step 6: Update ALL collections ──
+    const [
+      userCardsSnap,
+      globalCardsSnap,
+      userHealthSnap,
+      globalHealthSnap,
+      userVoucherSnap,
+      globalVoucherSnap,
+      userTicketsSnap,
+      globalTicketsSnap,
+      applicantsSnap,
+    ] = await Promise.all([
       userRef.collection('Cards').where('phonenumber', '==', phone).get(),
       db.collection('Cards').where('phonenumber', '==', phone).get(),
+      userRef.collection('health').where('phonenumber', '==', phone).get(),
+      db.collection('health').where('phonenumber', '==', phone).get(),
+      userRef.collection('voucher').where('phonenumber', '==', phone).get(),
+      db.collection('voucher').where('phonenumber', '==', phone).get(),
+      userRef.collection('tickets').where('phonenumber', '==', phone).get(),
+      db.collection('tickets').where('phonenumber', '==', phone).get(),
+      db.collection('Applicants').where('phonenumber', '==', phone).get(),
     ]);
 
     const batch = db.batch();
-    userCardsSnap.forEach(doc => {
-      batch.update(doc.ref, {
-        'cardName.firstname': firstnameChange,
-        firstname: firstnameChange,
-        ownerfirstname: firstnameChange,
-        'xpress.firstName': firstnameChange,
-      });
-    });
-    globalCardsSnap.forEach(doc => {
-      batch.update(doc.ref, {
-        'cardName.firstname': firstnameChange,
-        firstname: firstnameChange,
-        ownerfirstname: firstnameChange,
-        'xpress.firstName': firstnameChange,
-      });
-    });
+    userCardsSnap.forEach(doc => batch.update(doc.ref, cardUpdates));
+    globalCardsSnap.forEach(doc => batch.update(doc.ref, cardUpdates));
+    userHealthSnap.forEach(doc => batch.update(doc.ref, simpleUpdate));
+    globalHealthSnap.forEach(doc => batch.update(doc.ref, simpleUpdate));
+    userVoucherSnap.forEach(doc => batch.update(doc.ref, simpleUpdate));
+    globalVoucherSnap.forEach(doc => batch.update(doc.ref, simpleUpdate));
+    userTicketsSnap.forEach(doc => batch.update(doc.ref, simpleUpdate));
+    globalTicketsSnap.forEach(doc => batch.update(doc.ref, simpleUpdate));
+    applicantsSnap.forEach(doc => batch.update(doc.ref, simpleUpdate));
     await batch.commit();
 
-    return res.json({ success: true, message: 'First name updated' });
+    return res.json({
+      success: true,
+      message: 'First name updated',
+      updated: {
+        cards: userCardsSnap.size + globalCardsSnap.size,
+        health: userHealthSnap.size + globalHealthSnap.size,
+        vouchers: userVoucherSnap.size + globalVoucherSnap.size,
+        tickets: userTicketsSnap.size + globalTicketsSnap.size,
+        applicants: applicantsSnap.size,
+      },
+    });
   } catch (error) {
     console.error('updateFirstname error:', error);
     return res.status(500).json({ success: false, message: 'Failed to update first name' });
