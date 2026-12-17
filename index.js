@@ -13578,12 +13578,12 @@ app.post('/api/applicant', async (req, res) => {
           tx.get(globalHealthRef),
         ]);
 
-        if (userApp.exists || globalApp.exists) {
+        if (userApp.exists) {
           const e = new Error('Already applied'); e.code = 'ALREADY_APPLIED'; throw e;
         }
-        if (gFood.exists || gShop.exists || gHealth.exists) {
-          const e = new Error('Voucher already claimed'); e.code = 'VOUCHER_CLAIMED'; throw e;
-        }
+        // if (gFood.exists || gShop.exists || gHealth.exists) {
+        //   const e = new Error('Voucher already claimed'); e.code = 'VOUCHER_CLAIMED'; throw e;
+        // }
 
         // All free → write everything inside the same transaction
         const timeStampDate = admin.firestore.FieldValue.serverTimestamp();
