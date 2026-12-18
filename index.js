@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const CryptoJS = require('crypto-js');
 const bcrypt = require('bcrypt');
 const router = express.Router();
+const jwt = require('jsonwebtoken')
 require('dotenv').config();
 const app = express();
 const TRANSFER_SECRET = process.env.TRANSFER_JWT_SECRET;
