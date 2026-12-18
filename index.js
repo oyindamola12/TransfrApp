@@ -5582,6 +5582,254 @@ app.post('/bank-withdrawal', async (req, res) => {
   }
 });
 
+
+// POST /api/auth/create-transfer-pin
+// First-time PIN creation. Rejects if PIN already exists.
+app.post('/api/auth/create-transfer-pin', async (req, res) => {
+  // ── Auth ──
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    return res.status(401).json({ success: false, message: 'No token provided' });
+  }
+  let decoded;
+  try {
+    decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+  } catch {
+    return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+  }
+  const phone = decoded.phone_number || decoded.uid;
+  if (!phone) return res.status(400).json({ success: false, message: 'No phone in token' });
+
+  const { pin, pin2 } = req.body;
+
+  // ── Validation ──
+  if (!pin || typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_PIN',
+      message: 'PIN must be 4–6 digits',
+    });
+  }
+  if (pin !== pin2) {
+    return res.status(400).json({
+      success: false,
+      code: 'PIN_MISMATCH',
+      message: 'PINs do not match',
+    });
+  }
+
+  const WEAK_PINS = new Set([
+    '0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999',
+    '1234', '4321', '0123', '9876',
+    '000000', '111111', '222222', '333333', '444444', '555555',
+    '666666', '777777', '888888', '999999',
+    '123456', '654321',
+  ]);
+  if (WEAK_PINS.has(pin)) {
+    return res.status(400).json({
+      success: false,
+      code: 'WEAK_PIN',
+      message: 'This PIN is too easy to guess. Choose a different one.',
+    });
+  }
+
+  try {
+    const userRef = db.collection('users').doc(phone);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    // ── Only first-time: reject if PIN already exists ──
+    const existing = userSnap.data().transferPasscode;
+    if (existing && typeof existing === 'string' && existing.trim()) {
+      return res.status(409).json({
+        success: false,
+        code: 'PIN_ALREADY_SET',
+        message: 'You already have a transfer PIN. Use change-transfer-pin to update it.',
+      });
+    }
+
+    // ── Save PIN ──
+    const hashed = await bcrypt.hash(pin, 10);
+    await userRef.update({
+      transferPasscode: hashed,
+      hasTransferPin: true,
+      transferPasscodeSetAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // ── Issue transfer token ──
+    const transferToken = jwt.sign(
+      { uid: decoded.uid, phone, scope: 'transfer' },
+      TRANSFER_SECRET,
+      {
+        expiresIn: '5m',
+        issuer: 'your-app-backend',
+        audience: 'your-app-backend',
+      },
+    );
+
+    return res.json({
+      success: true,
+      message: 'Transfer PIN created',
+      transferToken,
+      expiresIn: 300,
+    });
+  } catch (e) {
+    console.error('create-transfer-pin error:', e);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to create PIN',
+    });
+  }
+});
+
+
+
+// POST /api/auth/change-transfer-pin
+// Change existing PIN. Requires old PIN for verification.
+app.post('/api/auth/change-transfer-pin', async (req, res) => {
+  // ── Auth ──
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    return res.status(401).json({ success: false, message: 'No token provided' });
+  }
+  let decoded;
+  try {
+    decoded = await admin.auth().verifyIdToken(authHeader.split(' ')[1]);
+  } catch {
+    return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+  }
+  const phone = decoded.phone_number || decoded.uid;
+  if (!phone) return res.status(400).json({ success: false, message: 'No phone in token' });
+
+  const { oldPin, pin, pin2 } = req.body;
+
+  // ── Validation ──
+  if (!oldPin || typeof oldPin !== 'string' || !/^\d{4,6}$/.test(oldPin)) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_OLD_PIN',
+      message: 'Enter your current PIN',
+    });
+  }
+  if (!pin || typeof pin !== 'string' || !/^\d{4,6}$/.test(pin)) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_PIN',
+      message: 'PIN must be 4–6 digits',
+    });
+  }
+  if (pin !== pin2) {
+    return res.status(400).json({
+      success: false,
+      code: 'PIN_MISMATCH',
+      message: 'PINs do not match',
+    });
+  }
+
+  const WEAK_PINS = new Set([
+    '0000', '1111', '2222', '3333', '4444', '5555', '6666', '7777', '8888', '9999',
+    '1234', '4321', '0123', '9876',
+    '000000', '111111', '222222', '333333', '444444', '555555',
+    '666666', '777777', '888888', '999999',
+    '123456', '654321',
+  ]);
+  if (WEAK_PINS.has(pin)) {
+    return res.status(400).json({
+      success: false,
+      code: 'WEAK_PIN',
+      message: 'This PIN is too easy to guess. Choose a different one.',
+    });
+  }
+
+  // ── Optional: rate-limit old-PIN attempts (reuse the loginAttempts pattern) ──
+  const rl = checkRateLimit(phone);
+  if (!rl.allowed) {
+    return res.status(429).json({
+      success: false,
+      code: 'RATE_LIMITED',
+      message: 'Too many failed attempts. Try again later.',
+      retryAfterMs: rl.retryAfterMs,
+    });
+  }
+
+  try {
+    const userRef = db.collection('users').doc(phone);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const stored = userSnap.data().transferPasscode;
+
+    // ── Only change: reject if no PIN set yet ──
+    if (!stored || typeof stored !== 'string' || !stored.trim()) {
+      return res.status(400).json({
+        success: false,
+        code: 'PIN_NOT_SET',
+        message: 'You have not set a transfer PIN yet. Use create-transfer-pin.',
+      });
+    }
+
+    // ── Verify old PIN ──
+    let oldPinOk;
+    let needsMigration = false;
+    if (stored.startsWith('$2')) {
+      oldPinOk = await bcrypt.compare(oldPin, stored);
+    } else {
+      oldPinOk = oldPin === stored;
+      needsMigration = oldPinOk;
+    }
+
+    if (!oldPinOk) {
+      recordFailure(phone);
+      const attemptsLeft = Math.max(0, MAX_ATTEMPTS - (loginAttempts.get(phone)?.count || 0));
+      return res.status(401).json({
+        success: false,
+        code: 'INVALID_OLD_PIN',
+        message: 'Current PIN is incorrect',
+        attemptsLeft,
+      });
+    }
+
+    clearAttempts(phone);
+
+    // ── Save new PIN ──
+    const hashed = await bcrypt.hash(pin, 10);
+    await userRef.update({
+      transferPasscode: hashed,
+      hasTransferPin: true,
+      transferPasscodeUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...(needsMigration ? { transferPasscodeSetAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
+    });
+
+    // ── Issue transfer token ──
+    const transferToken = jwt.sign(
+      { uid: decoded.uid, phone, scope: 'transfer' },
+      TRANSFER_SECRET,
+      {
+        expiresIn: '5m',
+        issuer: 'your-app-backend',
+        audience: 'your-app-backend',
+      },
+    );
+
+    return res.json({
+      success: true,
+      message: 'Transfer PIN updated',
+      transferToken,
+      expiresIn: 300,
+    });
+  } catch (e) {
+    console.error('change-transfer-pin error:', e);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to change PIN',
+    });
+  }
+});
+
 app.post('/api/register', async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
